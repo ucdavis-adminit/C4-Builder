@@ -97,10 +97,11 @@ export default async () => {
             if (isValid) {
                 if (answers.indexOf('/') !== -1 || answers.indexOf('\\') !== -1) return false;
 
-                //check if it already exists
+                //check if it already exists. returned rather than thrown: inquirer used to swallow a
+                //throw from validate and show it as the error, but since v10 it rejects instead
                 if (fs.existsSync(path.join(process.cwd(), answers))) {
                     let files = fs.readdirSync(path.join(process.cwd(), answers));
-                    if (files.length > 0) throw `Folder ${answers} is not empty`;
+                    if (files.length > 0) return `Folder ${answers} is not empty`;
                 }
                 return true;
             }
@@ -110,7 +111,8 @@ export default async () => {
     let projectName = responses.projectName;
 
     responses = await inquirer.prompt({
-        type: 'list',
+        //inquirer renamed the 'list' prompt to 'select' in v10
+        type: 'select',
         name: 'plantumlVersion',
         message: 'PlantUML version:',
         default: 'latest',

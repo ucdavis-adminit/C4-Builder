@@ -13,7 +13,8 @@ sort in `build.js`).
 ## Commands
 
 There are no tests, no lint script, and no build step — `package.json` has an empty `scripts` block.
-Node **>= 22.12.0** is required (puppeteer 25, reached via `md-to-pdf`, sets that floor).
+Node **>= 22.13.0** is required. Puppeteer 25 (reached via `md-to-pdf`) set the original 22.12.0
+floor; `inquirer` 14 raised it by one patch with its `^22.13.0` range.
 
 ```bash
 npm install                  # installs deps; also fetches the local PlantUML toolchain deps
@@ -51,10 +52,11 @@ step, Node runs the sources directly. Consequences worth remembering:
   implicit global. `cli.collect.js` relied on one (`responses`) and now declares it.
 - `package.json` cannot be `require`d for the version string; `cli.js` reads and parses it via
   `new URL('./package.json', import.meta.url)`, avoiding a JSON import attribute.
-- Every dependency is still CommonJS except `figlet` (dual). They are consumed through **default**
-  imports, which is what the CJS interop reliably provides — `import fsextra from 'fs-extra'`, not
-  named destructuring. `md-to-pdf` and `plantuml-pipe` are the exceptions where named imports do
-  work (`{ mdToPdf }`, `{ PlantUmlPipe }`), because their exports are statically detectable.
+- `chalk`, `configstore` and `inquirer` are now native ESM. The rest are CommonJS (`figlet` is
+  dual) and are consumed through **default** imports, which is what the CJS interop reliably
+  provides — `import fsextra from 'fs-extra'`, not named destructuring. `md-to-pdf` and
+  `plantuml-pipe` are the exceptions where named imports do work (`{ mdToPdf }`,
+  `{ PlantUmlPipe }`), because their exports are statically detectable.
 - The one place a module is loaded at runtime is the user's optional `DOCSIFY_TEMPLATE`, in
   `generateWebMD`. It uses `await import(pathToFileURL(...).href)` and takes `.default || module`,
   which accepts both a CJS `module.exports = fn` and an ESM `export default fn` template. Because
@@ -67,6 +69,14 @@ this API entirely, so the dependency is deliberately pinned to `^2.20.3` — res
 parsing is a prerequisite for upgrading it. It reached the tree only through `node-plantuml` until
 that was removed, so it is now a direct dependency and must stay one.
 
+`commander` is the **only dependency still behind latest** (v2 vs v15). Upgrading it means three
+separate breaks: the dashless `.option('new', …)` subcommand trick is rejected outright by v3+;
+v7+ moved option values off the command object to `program.opts()`; and v15 has no default export,
+so it is `import { program } from 'commander'`. There are ~24 read sites across `cli.js`,
+`cli.collect.js` (all `program.config`) and `cli.site.js` (`program.port`). Note that
+`c4builder site` currently runs a **full build and then serves** — a port to real subcommands must
+preserve that.
+
 **Configuration** — per-project state lives in a `.c4builder` JSON file in the *user's* cwd, managed
 by `configstore`. Keys are stored camelCase (`generateLocalImages`) and read through
 `getOptions(conf)` in `cli.js`, which maps them to an UPPER_SNAKE options object
@@ -77,6 +87,18 @@ places**: the `getOptions` map (`cli.js`), the inquirer wizard (`cli.collect.js`
 `hasRun` is the flag that suppresses the wizard on subsequent runs; `checksums` is written by the
 build, not the wizard. The stray `.c4builder` in this repo root is a side effect of running the CLI
 here — it is not project config and should not be committed.
+
+The wizard still uses **inquirer's legacy object API** (`inquirer.prompt({ type, name, message,
+default, choices, validate })`), which survives in v14 alongside the newer `@inquirer/prompts`
+style. Two v10+ rules constrain it:
+
+- The prompt type is **`select`**, not `list` — `list` was renamed and now throws
+  `UnknownPromptTypeError`. Valid types are checkbox, confirm, editor, expand, input, number,
+  password, rawlist, search, select.
+- A `validate` function must **return** its error message. Older inquirer caught a `throw` and
+  displayed it; v10+ lets the rejection escape and kills the process with an unhandled rejection.
+  This bit both the "folder is not empty" check in `cli.new.js` and the root-folder check in
+  `cli.collect.js`, where a missing directory used to be reported by letting `fs.statSync` throw.
 
 **Build pipeline** (`build.js`, `build(options, conf)`):
 

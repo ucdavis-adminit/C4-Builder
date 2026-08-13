@@ -30,16 +30,16 @@
   "author": "Adrian Victor Lupu",
   "license": "MIT",
   "engines": {
-    "node": ">=22.12.0"
+    "node": ">=22.13.0"
   },
   "dependencies": {
-    "chalk": "^4.1.2",
+    "chalk": "^6.0.0",
     "commander": "^2.20.3",
-    "configstore": "^5.0.1",
+    "configstore": "^8.0.0",
     "express": "^5.2.1",
     "figlet": "^1.11.4",
     "fs-extra": "^11.4.0",
-    "inquirer": "^8.2.7",
+    "inquirer": "^14.0.2",
     "joi": "^18.2.3",
     "md-to-pdf": "^5.2.5",
     "node-watch": "^0.7.4",

@@ -51,7 +51,12 @@ export default async (currentConfiguration, conf, program) => {
                 if (isValid) {
                     if (answers.indexOf('/') !== -1 || answers.indexOf('\\') !== -1) return false;
 
-                    //check it's an actual folder
+                    //check it's an actual folder. inquirer used to swallow a throw from validate and
+                    //show it as the error; since v10 it rejects instead, so a missing path has to be
+                    //reported as a returned message rather than left to statSync
+                    if (!fs.existsSync(path.join(process.cwd(), answers)))
+                        return `Folder ${answers} does not exist`;
+
                     let isDirectory = fs.statSync(path.join(process.cwd(), answers)).isDirectory();
                     if (isDirectory) return true;
                 }
@@ -237,7 +242,8 @@ export default async (currentConfiguration, conf, program) => {
                 ? 'latest'
                 : currentConfiguration.PLANTUML_VERSION;
         responses = await inquirer.prompt({
-            type: 'list',
+            //inquirer renamed the 'list' prompt to 'select' in v10
+            type: 'select',
             name: 'plantumlVersion',
             message: 'PlantUML version:',
             default: defaultPlantumlVersion,
