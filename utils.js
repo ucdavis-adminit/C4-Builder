@@ -125,6 +125,9 @@ const clearConsole = () => {
     process.stdout.write('\x1b[0f');
 };
 
+//c4Ref is the adrianvlupu/C4-PlantUML git ref that the generated .puml !include urls point at.
+//that repo only publishes branches for older releases, so newer jars fall back to 'latest'
+//(see c4PlantumlRef) rather than producing a 404 include.
 const plantumlVersions = [
     {
         version: '1.2022.3',
@@ -132,10 +135,25 @@ const plantumlVersions = [
     },
     {
         version: '1.2024.7',
-        isLatest: true,
         jar: 'plantuml-1.2024.7.jar'
     },
+    {
+        version: '1.2026.6',
+        isLatest: true,
+        jar: 'plantuml-1.2026.6.jar'
+    }
 ];
+
+const c4PlantumlRef = (ver) => (ver && ver.c4Ref) || 'latest';
+
+//docsify v5 ships a core theme plus optional add-ons, replacing the v4 lib/themes stylesheets.
+//keys are the v4 theme file names so old configs can be mapped onto their v5 equivalent.
+const DOCSIFY_V5_THEME_ADDONS = {
+    vue: '//cdn.jsdelivr.net/npm/docsify@5/dist/themes/addons/vue.min.css',
+    dark: '//cdn.jsdelivr.net/npm/docsify@5/dist/themes/addons/core-dark.min.css'
+};
+
+const DEFAULT_WEB_THEME = DOCSIFY_V5_THEME_ADDONS.vue;
 
 module.exports = {
     makeDirectory,
@@ -145,5 +163,8 @@ module.exports = {
     writeOnSameLine,
     clearConsole,
     plantUmlServerUrl,
-    plantumlVersions
+    plantumlVersions,
+    c4PlantumlRef,
+    DOCSIFY_V5_THEME_ADDONS,
+    DEFAULT_WEB_THEME
 };

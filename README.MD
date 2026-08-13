@@ -221,6 +221,28 @@ The project is still in it's early phase and I intend on using it on some actual
 
 # Change log
 
+## Unreleased
+
+Generated sites now use **docsify v5**. The previously used `docsify/lib/...` urls were unpinned and
+resolve to a v4 compatibility build inside the v5 package; the template now pins `docsify@5` and
+loads from `dist/`.
+
+Docsify v5 splits its styling into a required core theme plus optional add-ons, so the generated
+`index.html` always links `themes/core.min.css` and the configured theme is now just an add-on
+(leave it empty to use the core theme alone). A configured v4 theme url is migrated automatically on
+the next run.
+
+Dependencies updated and all reported npm vulnerabilities resolved (26 to 0), including express 5,
+joi 18, fs-extra 11 and puppeteer 25. **Node 22.12 or newer is now required.**
+
+PlantUML `1.2026.6` added and set as the default version.
+
+Fixed: the generated site printed a stray `false` into the page body when navbar search was
+disabled, and the search setting was stored as text so disabling it had no effect.
+
+Fixed: `c4builder new` wrote `!include` urls pointing at C4-PlantUML branches that do not exist for
+recent PlantUML versions, producing diagrams that failed to resolve their includes.
+
 ## v0.2.16
 
 Partial build (image generation) [#55](https://github.com/adrianvlupu/C4-Builder/pull/58) ([MickeJohannesson](https://github.com/MickeJohannesson))

@@ -5,7 +5,7 @@ const chalk = require('chalk');
 const fs = require('fs');
 const path = require('path');
 const fsextra = require('fs-extra');
-const { plantumlVersions } = require('./utils');
+const { plantumlVersions, c4PlantumlRef } = require('./utils');
 const Configstore = require('configstore');
 
 const { readFile, writeFile, makeDirectory } = require('./utils.js');
@@ -19,7 +19,9 @@ const validate = (schema) => (answers) => {
     }
 };
 
-const generateTemplate = async (dir, projectName, plantumlVersion) => {
+//c4Ref replaces {{plantumlVersion}} in the template: the placeholder feeds !include urls
+//pointing at the C4-PlantUML repo, which is versioned separately from the jar
+const generateTemplate = async (dir, projectName, c4Ref) => {
     const build = async (dir, parent) => {
         let files = fs.readdirSync(dir);
         for (const file of files) {
@@ -51,7 +53,7 @@ const generateTemplate = async (dir, projectName, plantumlVersion) => {
         const pumlFiles = files.filter((x) => path.extname(x).toLowerCase() === '.puml');
         for (const pumlFile of pumlFiles) {
             let fileContents = await readFile(path.join(dir, pumlFile));
-            fileContents = fileContents.toString().replace(/{{plantumlVersion}}/g, plantumlVersion);
+            fileContents = fileContents.toString().replace(/{{plantumlVersion}}/g, c4Ref);
             await writeFile(
                 path.join(
                     process.cwd(),
@@ -161,7 +163,7 @@ module.exports = async () => {
     console.log(isVSCode);
 
     await makeDirectory(projectName);
-    await generateTemplate(path.join(__dirname, 'template'), projectName, plantumlVersion);
+    await generateTemplate(path.join(__dirname, 'template'), projectName, c4PlantumlRef(ver));
 
     let conf = new Configstore(
         path.join(process.cwd(), projectName).split(path.sep).splice(1).join('_'),
@@ -177,7 +179,7 @@ module.exports = async () => {
 
     if (isVSCode) {
         let snippets = await readFile(path.join(__dirname, 'vendor', 'C4-PlantUML', 'C4.code-snippets'));
-        snippets = snippets.toString().replace(/{{plantumlVersion}}/g, plantumlVersion);
+        snippets = snippets.toString().replace(/{{plantumlVersion}}/g, c4PlantumlRef(ver));
         await makeDirectory(path.join(projectName, '.vscode'));
         await writeFile(path.join(process.cwd(), projectName, '.vscode', 'C4.code-snippets'), snippets);
     }

@@ -3,7 +3,7 @@ const joi = require('joi');
 const fs = require('fs');
 const path = require('path');
 const chalk = require('chalk');
-const { plantumlVersions } = require('./utils');
+const { plantumlVersions, c4PlantumlRef, DEFAULT_WEB_THEME } = require('./utils');
 
 const validate = (schema) => (answers) => {
     //just in case
@@ -175,16 +175,19 @@ module.exports = async (currentConfiguration, conf, program) => {
             let webOptions = await inquirer.prompt({
                 type: 'input',
                 name: 'webTheme',
-                message: 'Change the default docsify theme?',
-                default: currentConfiguration.WEB_THEME || '//unpkg.com/docsify/lib/themes/vue.css'
+                message: 'Change the default docsify theme? (leave empty for the v5 core theme)',
+                default: currentConfiguration.WEB_THEME || DEFAULT_WEB_THEME
             });
             conf.set('webTheme', webOptions.webTheme);
 
             webOptions = await inquirer.prompt({
-                type: 'input',
+                type: 'confirm',
                 name: 'supportSearch',
                 message: 'Support search on navbar?',
-                default: true
+                default:
+                    currentConfiguration.SUPPORT_SEARCH === undefined
+                        ? true
+                        : currentConfiguration.SUPPORT_SEARCH
             });
             conf.set('supportSearch', webOptions.supportSearch);
 
@@ -253,11 +256,17 @@ module.exports = async (currentConfiguration, conf, program) => {
             currentConfiguration.PLANTUML_VERSION &&
             plantumlVersion !== currentConfiguration.PLANTUML_VERSION
         ) {
+            const selected =
+                plantumlVersion === 'latest'
+                    ? plantumlVersions.find((v) => v.isLatest)
+                    : plantumlVersions.find((v) => v.version === plantumlVersion);
             console.log(chalk.bold(chalk.yellow('WARNING:')));
             console.log(
                 chalk.bold(
                     chalk.yellow(
-                        `You need to update the plantuml file to include https://raw.githubusercontent.com/adrianvlupu/C4-PlantUML/${plantumlVersion}.`
+                        `You need to update the plantuml file to include https://raw.githubusercontent.com/adrianvlupu/C4-PlantUML/${c4PlantumlRef(
+                            selected
+                        )}.`
                     )
                 )
             );

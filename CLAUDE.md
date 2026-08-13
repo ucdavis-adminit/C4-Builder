@@ -1,0 +1,126 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## What this is
+
+`c4builder` is a Node.js CLI that walks a folder tree of `.md` and `.puml` files and compiles it into
+one or more outputs: per-folder markdown, a single complete markdown file, per-folder PDFs, a single
+complete PDF, and/or a Docsify website. This checkout is the `ucdavis-adminit` fork of
+`adrianvlupu/C4-Builder`; local changes carry `// JHK:` comments (e.g. the semantic-version sidebar
+sort in `build.js`).
+
+## Commands
+
+There are no tests, no lint script, and no build step — `package.json` has an empty `scripts` block.
+Node **>= 22.12.0** is required (puppeteer 25, reached via `md-to-pdf`, sets that floor).
+
+```bash
+npm install                  # installs deps; also fetches the local PlantUML toolchain deps
+node index.js                # run the CLI against the current working directory
+node index.js docs           # print the config-option reference
+node index.js list           # print resolved config for the cwd
+npm link                     # expose the local checkout as the global `c4builder` binary
+node --inspect-brk index.js  # then attach with the .vscode/launch.json "Attach" config (port 9229)
+```
+
+Formatting is Prettier via `.prettierrc` (4 spaces, single quotes, 110 cols, no trailing commas).
+There is no pinned Prettier and no pre-commit hook, so `npx prettier --write <file>` pulls v3, which
+reformats every nested ternary in a file it touches (the sources are in v2 style). Format by hand or
+revert the unrelated hunks rather than committing that noise.
+
+Local image generation shells out to a bundled PlantUML jar, so **Java and Graphviz must be
+installed** to exercise that path. PDF generation goes through `md-to-pdf`, which drives Puppeteer's
+Chromium.
+
+To exercise a real build, run the CLI inside a generated project (`node /path/to/index.js new`,
+then `cd` into it and run `node /path/to/index.js`), not in this repo root.
+
+## Architecture
+
+Flat set of `cli.*.js` modules dispatched from `cli.js`, plus `build.js` which does all the real work.
+
+**Entry / dispatch** — `index.js` → `cli.js`. `cli.js` uses `commander` **v2**, where subcommands are
+declared as bare `.option('new', ...)` and read as `program.new`, `program.config`, etc. v3+ removed
+this API entirely, so the dependency is deliberately pinned to `^2.20.3` — restructuring the option
+parsing is a prerequisite for upgrading it. (It was historically undeclared, resolving only through
+`node-plantuml`; it is now an explicit dependency.)
+
+**Configuration** — per-project state lives in a `.c4builder` JSON file in the *user's* cwd, managed
+by `configstore`. Keys are stored camelCase (`generateLocalImages`) and read through
+`getOptions(conf)` in `cli.js`, which maps them to an UPPER_SNAKE options object
+(`GENERATE_LOCAL_IMAGES`) passed everywhere else. **Adding a config option means editing four
+places**: the `getOptions` map (`cli.js`), the inquirer wizard (`cli.collect.js`), the display
+(`cli.list.js`), and the help text (`cli.help.js`).
+
+`hasRun` is the flag that suppresses the wizard on subsequent runs; `checksums` is written by the
+build, not the wizard. The stray `.c4builder` in this repo root is a side effect of running the CLI
+here — it is not project config and should not be committed.
+
+**Build pipeline** (`build.js`, `build(options, conf)`):
+
+1. `generateTree()` recursively reads `ROOT_FOLDER` into a flat array of items
+   (`{dir, name, level, parent, mdFiles, pumlFiles, descendants}`), mirrors the directory structure
+   into `DIST_FOLDER`, and copies non-md/puml files across.
+2. `generateImages()` renders each `.puml` (only when `GENERATE_LOCAL_IMAGES`).
+3. Five independent generators consume the same tree: `generateMD`, `generateWebMD`,
+   `generateCompleteMD`, `generateCompletePDF`, `generatePDF`.
+
+Every generator delegates to `compileDocument(md, item, options, getDiagram)`. The shared logic —
+inline `![x](y.puml)` substitution, appending un-referenced diagrams, `DIAGRAMS_ON_TOP` ordering —
+lives there; each generator supplies only its own `getDiagram` callback, which decides between a
+local relative path, a deflate-encoded PlantUML server URL (`plantUmlServerUrl` in `utils.js`), a
+base64 data URI (`EMBED_DIAGRAM`), or a plain link (`INCLUDE_LINK_TO_DIAGRAM`). **A change to
+diagram handling usually has to be made in all five callbacks** — they are near-duplicates that
+differ subtly in relative-path construction.
+
+### Invariants worth knowing
+
+- `DIST_FOLDER` is wiped at the start of every build. When `GENERATE_LOCAL_IMAGES` is on, it is
+  instead renamed to `<dist>_bk` and used as an image cache: `.puml` SHA-256 checksums stored in
+  config are compared, unchanged diagrams are copied back rather than re-rendered, and `_bk` is
+  removed at the end.
+- Files and folders whose name starts with `_` are excluded from the tree (they are still copied as
+  "other files" unless `EXCLUDE_OTHER_FILES`).
+- Output filenames are fixed constants in `getOptions`: `README.md` for markdown output, `HOME.md`
+  for the website.
+- `@startditaa` diagrams are force-rendered as PNG regardless of `DIAGRAM_FORMAT` (default `svg`).
+- Docsify site output is `index.html` (from `docsify.template.js`, overridable via
+  `DOCSIFY_TEMPLATE`), a manually-built `_sidebar.md`, and an empty `.nojekyll` for GitHub Pages.
+
+### Docsify
+
+The generated site targets **docsify v5**, loaded from `cdn.jsdelivr.net/npm/docsify@5/dist/`. Note
+that docsify@5 also ships a `lib/` directory containing a v4.13.1 compatibility build — an unpinned
+`docsify/lib/...` URL silently serves v4 code, which is what this project used to do. Always use
+`dist/` and keep the `@5` pin.
+
+v5 does not bundle its theme: `themes/core.min.css` must be linked, and any add-on
+(`themes/addons/vue.min.css`) must come *after* it. `WEB_THEME` holds only the optional add-on and
+may be empty. Because it is persisted per project in `.c4builder`, `migrateWebTheme` in `cli.js`
+rewrites recognised v4 `lib/themes/*` URLs on load; the v4→v5 mapping is `DOCSIFY_V5_THEME_ADDONS`
+in `utils.js` (buble/pure have no v5 equivalent and fall back to core only).
+
+### PlantUML versions
+
+`plantumlVersions` in `utils.js` is the single registry: `{version, jar, isLatest, c4Ref?}`. The jars
+live in `vendor/`. Adding a version means dropping the jar in `vendor/` and adding an entry; exactly
+one entry carries `isLatest: true`, which is what the `latest` choice resolves to.
+
+`c4Ref` is separate from the jar version and easy to get wrong: `cli.new.js` substitutes it for
+`{{plantumlVersion}}` in the template's `.puml` files, where it becomes the git ref in
+`!include https://raw.githubusercontent.com/adrianvlupu/C4-PlantUML/<ref>/...`. That fork only
+publishes branches for old releases (newest is `1.2021.12`) plus `latest`, so a jar version used
+directly as the ref produces a 404 include. `c4PlantumlRef()` therefore falls back to `latest`
+unless an entry sets `c4Ref` explicitly. `isLatest` also gates
+whether "generate diagram images locally" is offered — non-latest versions force local generation on,
+because the public PlantUML server only understands current syntax. `generateImages()` sets
+`process.env.PLANTUML_HOME` and re-`require`s `node-plantuml` inside the loop; that is deliberate
+(see the comment there), not accidental.
+
+### Project template
+
+`template/` is copied by `cli.new.js` into a new project directory, with `{{plantumlVersion}}`
+substituted in `.puml` files and in `vendor/C4-PlantUML/C4.code-snippets` (written to the new
+project's `.vscode/`). `template/docs` and `template/.c4builder` are gitignored — they are build
+artifacts from testing the template.

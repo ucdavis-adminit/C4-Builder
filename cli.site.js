@@ -7,7 +7,8 @@ module.exports = (currentConfiguration, program) => {
     if (!currentConfiguration.DIST_FOLDER) return console.log(chalk.red('No destination folder configured'));
 
     const port = program.port || currentConfiguration.WEB_PORT;
-    app.get('/*', express.static(path.join(currentConfiguration.DIST_FOLDER)));
+    //mounted with `use` rather than a '/*' route: express 5 rejects bare wildcard paths
+    app.use(express.static(path.join(currentConfiguration.DIST_FOLDER)));
 
     return new Promise((resolve, reject) => {
         app.listen(port, () => {

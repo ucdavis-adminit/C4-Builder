@@ -14,7 +14,25 @@ const cmdCollect = require('./cli.collect');
 const { build } = require('./build');
 const watch = require('node-watch');
 
-const { clearConsole } = require('./utils.js');
+const { clearConsole, DOCSIFY_V5_THEME_ADDONS } = require('./utils.js');
+
+//supportSearch used to be collected as free text, so 'false' can arrive as a string
+const toBoolean = (value) => (typeof value === 'string' ? value.trim().toLowerCase() !== 'false' : !!value);
+
+//docsify v4 theme stylesheets moved in v5; rewrite the ones we know so existing projects keep working
+const migrateWebTheme = (conf) => {
+    const theme = conf.get('webTheme');
+    if (!theme || !/docsify(@\d+)?\/lib\/themes\//.test(theme)) return;
+
+    const name = path.parse(theme.split('?')[0]).name.replace(/\.min$/, '');
+    const replacement = DOCSIFY_V5_THEME_ADDONS[name] || '';
+    conf.set('webTheme', replacement);
+
+    console.log(chalk.yellow(`\nthe configured docsify theme is a v4 stylesheet:\n  ${theme}`));
+    console.log(
+        chalk.yellow(`it was updated to ${replacement ? replacement : 'the v5 core theme (no add-on)'}\n`)
+    );
+};
 
 const intro = () => {
     console.log(chalk.blue(figlet.textSync('c4builder')));
@@ -51,7 +69,7 @@ const getOptions = (conf) => {
         DIAGRAM_FORMAT: conf.get('diagramFormat'),
         MD_FILE_NAME: 'README',
         WEB_FILE_NAME: 'HOME',
-        SUPPORT_SEARCH: conf.get('supportSearch'),
+        SUPPORT_SEARCH: toBoolean(conf.get('supportSearch')),
         EXCLUDE_OTHER_FILES: conf.get('excludeOtherFiles')
     };
 };
@@ -78,6 +96,8 @@ module.exports = async () => {
         );
 
     if (program.docs) return cmdHelp();
+
+    if (!program.new) migrateWebTheme(conf);
 
     //initial options
     let options = getOptions(conf);

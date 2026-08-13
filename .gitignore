@@ -2,6 +2,9 @@ node_modules
 template/docs/
 template/.c4builder
 
+#config written by running the cli in this repo
+/.c4builder
+
 #intellij
 .idea
 *.iml
