@@ -41,7 +41,7 @@
     "inquirer": "^8.2.7",
     "joi": "^18.2.3",
     "md-to-pdf": "^5.2.5",
-    "node-plantuml": "^0.9.0",
-    "node-watch": "^0.7.4"
+    "node-watch": "^0.7.4",
+    "plantuml-pipe": "^1.7.0"
   }
 }

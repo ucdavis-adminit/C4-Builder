@@ -237,6 +237,11 @@ joi 18, fs-extra 11 and puppeteer 25. **Node 22.12 or newer is now required.**
 
 PlantUML `1.2026.6` added and set as the default version.
 
+Local diagram generation now renders through `plantuml-pipe`, reusing a single java process per
+folder instead of starting one per diagram. On a 48 diagram project this cut image generation from
+91s to 14s. The generated images are unchanged. This replaces the unmaintained `node-plantuml`
+dependency.
+
 Fixed: the generated site printed a stray `false` into the page body when navbar search was
 disabled, and the search setting was stored as text so disabling it had no effect.
 

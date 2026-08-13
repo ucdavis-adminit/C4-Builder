@@ -6,6 +6,7 @@ const path = require('path');
 const fsextra = require('fs-extra');
 let docsifyTemplate = require('./docsify.template.js');
 const markdownpdf = require('md-to-pdf').mdToPdf;
+const { PlantUmlPipe } = require('plantuml-pipe');
 const http = require('http');
 
 const DIST_BACKUP_FOLDER_SUFFIX = '_bk';
@@ -153,74 +154,122 @@ const generateTree = async (dir, options) => {
     return tree;
 };
 
+//plantuml emits one image per @start block, so a file holding several diagrams produces
+//several chunks on the output stream. Counting them keeps the stream aligned with the files
+//being written; a file with more than one block still lands in a single image file, as before.
+const countDiagrams = (content) => {
+    const blocks = content.match(/^[ \t]*@start[a-z]*/gim);
+    return blocks ? blocks.length : 1;
+};
+
+//renders one batch of diagrams through a single java process. Every diagram in the batch must
+//share an include path and an output format, because both are fixed for the life of the process.
+const renderBatch = (jobs, jarPath, charset, onImageGenerated) =>
+    new Promise((resolve, reject) => {
+        const puml = new PlantUmlPipe({
+            jarPath: jarPath,
+            outputFormat: jobs[0].format,
+            includePath: jobs[0].dir,
+            plantUmlArgs: charset ? ['-charset', charset] : []
+        });
+
+        let index = 0;
+        let expected = countDiagrams(jobs[0].content);
+        let chunks = [];
+
+        puml.out.on('data', (chunk) => {
+            chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+            if (--expected > 0) return;
+
+            fs.writeFileSync(jobs[index].filePath, Buffer.concat(chunks));
+            chunks = [];
+            if (onImageGenerated) onImageGenerated();
+
+            index++;
+            if (index < jobs.length) expected = countDiagrams(jobs[index].content);
+        });
+        puml.out.on('error', reject);
+        puml.out.on('end', () => {
+            if (index < jobs.length)
+                return reject(
+                    new Error(
+                        `plantuml stopped after ${index} of ${jobs.length} diagrams in ${jobs[0].dir}. ` +
+                            `is java installed and on the path?`
+                    )
+                );
+            resolve();
+        });
+
+        for (const job of jobs) puml.in.write(job.content.endsWith('\n') ? job.content : job.content + '\n');
+        puml.in.end();
+    });
+
 const generateImages = async (tree, options, onImageGenerated, conf) => {
     // Get the old checksums (from last run) of all PUML-files
     let oldChecksums = conf.get('checksums') || [];
     let newChecksums = [];
     const bkFolderName = options.DIST_FOLDER + DIST_BACKUP_FOLDER_SUFFIX;
 
-    let totalImages = 0;
     let processedImages = 0;
 
     let ver = plantumlVersions.find((v) => v.version === options.PLANTUML_VERSION);
     if (options.PLANTUML_VERSION === 'latest') ver = plantumlVersions.find((v) => v.isLatest);
     if (!ver) throw new Error(`PlantUML version ${options.PLANTUML_VERSION} not supported`);
 
+    const jarPath = path.join(__dirname, 'vendor', ver.jar);
     const crypto = require('crypto');
 
-    for (const item of tree) {
-        totalImages += item.pumlFiles.length;
-    }
-
+    //describe all the work first so unchanged diagrams can be restored from the backup folder
+    //and everything left over can be batched into as few java processes as possible
+    const jobs = [];
     for (const item of tree) {
         for (const pumlFile of item.pumlFiles) {
-            //There was a bug with this, that's why I require it inside the loop
-            process.env.PLANTUML_HOME = path.join(__dirname, 'vendor', ver.jar);
-            const plantuml = require('node-plantuml');
+            const format = pumlFile.isDitaa ? 'png' : options.DIAGRAM_FORMAT;
+            const imageName = `${path.parse(pumlFile.dir).name}.${format}`;
+            const content = '' + pumlFile.content;
 
-            // Calculate hash of current puml content
-            let cksum = crypto
-                .createHash('sha256')
-                .update('' + pumlFile.content || '', 'utf-8')
-                .digest('hex');
-
-            // path to backup image file
-            let bkFilePath = path.join(
-                bkFolderName,
-                item.dir.replace(options.ROOT_FOLDER, ''),
-                `${path.parse(pumlFile.dir).name}.${pumlFile.isDitaa ? 'png' : options.DIAGRAM_FORMAT}`
-            );
-
-            // path to image in dist folder
-            let filePath = path.join(
-                options.DIST_FOLDER,
-                item.dir.replace(options.ROOT_FOLDER, ''),
-                `${path.parse(pumlFile.dir).name}.${pumlFile.isDitaa ? 'png' : options.DIAGRAM_FORMAT}`
-            );
-
-            // if checksum exists (PUML untouched) and file/image exists - copy image back from backup folder
-            if (oldChecksums.find((x) => x === cksum) && (await fs.existsSync(bkFilePath))) {
-                await fsextra.copyFileSync(bkFilePath, filePath);
-            } else {
-                //write diagram as image
-                let stream = fs.createWriteStream(filePath);
-
-                plantuml
-                    .generate(path.join(item.dir, pumlFile.dir), {
-                        format: pumlFile.isDitaa ? 'png' : options.DIAGRAM_FORMAT,
-                        charset: options.CHARSET,
-                        include: item.dir
-                    })
-                    .out.pipe(stream);
-
-                await new Promise((resolve) => stream.on('finish', resolve));
-            }
-            processedImages++;
-            if (onImageGenerated) onImageGenerated(processedImages, totalImages);
-
-            // Add puml checksum
-            newChecksums.push(cksum);
+            jobs.push({
+                dir: item.dir,
+                format: format,
+                content: content,
+                // Calculate hash of current puml content
+                cksum: crypto.createHash('sha256').update(content, 'utf-8').digest('hex'),
+                // path to backup image file
+                bkFilePath: path.join(bkFolderName, item.dir.replace(options.ROOT_FOLDER, ''), imageName),
+                // path to image in dist folder
+                filePath: path.join(options.DIST_FOLDER, item.dir.replace(options.ROOT_FOLDER, ''), imageName)
+            });
         }
+    }
+
+    const totalImages = jobs.length;
+    const reportProgress = () => {
+        processedImages++;
+        if (onImageGenerated) onImageGenerated(processedImages, totalImages);
+    };
+
+    //one java process per directory and format: plantuml resolves relative !include statements
+    //against the include path in order, so sharing a process between directories would let one
+    //folder's include shadow another's
+    const batches = new Map();
+    for (const job of jobs) {
+        // Add puml checksum
+        newChecksums.push(job.cksum);
+
+        // if checksum exists (PUML untouched) and file/image exists - copy image back from backup folder
+        if (oldChecksums.find((x) => x === job.cksum) && fs.existsSync(job.bkFilePath)) {
+            fsextra.copyFileSync(job.bkFilePath, job.filePath);
+            reportProgress();
+            continue;
+        }
+
+        const key = `${job.format} ${job.dir}`;
+        if (!batches.has(key)) batches.set(key, []);
+        batches.get(key).push(job);
+    }
+
+    for (const batch of batches.values()) {
+        await renderBatch(batch, jarPath, options.CHARSET, reportProgress);
     }
 
     // store all puml checksums

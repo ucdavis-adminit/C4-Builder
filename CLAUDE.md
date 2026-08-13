@@ -43,8 +43,8 @@ Flat set of `cli.*.js` modules dispatched from `cli.js`, plus `build.js` which d
 **Entry / dispatch** — `index.js` → `cli.js`. `cli.js` uses `commander` **v2**, where subcommands are
 declared as bare `.option('new', ...)` and read as `program.new`, `program.config`, etc. v3+ removed
 this API entirely, so the dependency is deliberately pinned to `^2.20.3` — restructuring the option
-parsing is a prerequisite for upgrading it. (It was historically undeclared, resolving only through
-`node-plantuml`; it is now an explicit dependency.)
+parsing is a prerequisite for upgrading it. It reached the tree only through `node-plantuml` until
+that was removed, so it is now a direct dependency and must stay one.
 
 **Configuration** — per-project state lives in a `.c4builder` JSON file in the *user's* cwd, managed
 by `configstore`. Keys are stored camelCase (`generateLocalImages`) and read through
@@ -62,7 +62,7 @@ here — it is not project config and should not be committed.
 1. `generateTree()` recursively reads `ROOT_FOLDER` into a flat array of items
    (`{dir, name, level, parent, mdFiles, pumlFiles, descendants}`), mirrors the directory structure
    into `DIST_FOLDER`, and copies non-md/puml files across.
-2. `generateImages()` renders each `.puml` (only when `GENERATE_LOCAL_IMAGES`).
+2. `generateImages()` renders each `.puml` (only when `GENERATE_LOCAL_IMAGES`) — see below.
 3. Five independent generators consume the same tree: `generateMD`, `generateWebMD`,
    `generateCompleteMD`, `generateCompletePDF`, `generatePDF`.
 
@@ -100,6 +100,27 @@ v5 does not bundle its theme: `themes/core.min.css` must be linked, and any add-
 may be empty. Because it is persisted per project in `.c4builder`, `migrateWebTheme` in `cli.js`
 rewrites recognised v4 `lib/themes/*` URLs on load; the v4→v5 mapping is `DOCSIFY_V5_THEME_ADDONS`
 in `utils.js` (buble/pure have no v5 equivalent and fall back to core only).
+
+### Diagram rendering
+
+`generateImages()` renders through `plantuml-pipe`, which keeps one `java` process alive and streams
+many diagrams through PlantUML's `-pipe` mode. JVM startup dominates rendering cost, so this is worth
+several times the wall-clock on real projects — but it constrains how the work can be grouped:
+
+- **One process per `(directory, format)` pair, never fewer.** PlantUML's include path is fixed for
+  the life of the process, and relative `!include`s resolve against it *in path order*, not against
+  the file being rendered. The path does accept a list, so a single process for the whole tree is
+  technically possible — and would silently let one folder's `shared.puml` shadow another's. Ditaa
+  diagrams force `png` while everything else uses `DIAGRAM_FORMAT`, hence format in the key too.
+- **Output chunks are counted, not assumed 1:1.** PlantUML emits one image per `@start` block, so a
+  file containing several blocks yields several chunks. `countDiagrams()` reads the expected count
+  per file and concatenates that many, which both preserves the old single-file-per-`.puml` output
+  and stops one multi-diagram file from shifting every later file in its batch onto the wrong image.
+- Chunks arrive as Buffers for `png` and strings for text formats (`plantuml-pipe` swaps splitters),
+  so they are normalised to Buffers before writing — do not add an encoding.
+
+Diagrams are fed from the content already read into the tree, not re-read from disk. Cache hits are
+resolved before batching, so unchanged diagrams never reach a java process at all.
 
 ### PlantUML versions
 
