@@ -34,7 +34,7 @@
   },
   "dependencies": {
     "chalk": "^6.0.0",
-    "commander": "^2.20.3",
+    "commander": "^15.0.0",
     "configstore": "^8.0.0",
     "express": "^5.2.1",
     "figlet": "^1.11.4",

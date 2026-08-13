@@ -52,9 +52,9 @@ step, Node runs the sources directly. Consequences worth remembering:
   implicit global. `cli.collect.js` relied on one (`responses`) and now declares it.
 - `package.json` cannot be `require`d for the version string; `cli.js` reads and parses it via
   `new URL('./package.json', import.meta.url)`, avoiding a JSON import attribute.
-- `chalk`, `configstore` and `inquirer` are now native ESM. The rest are CommonJS (`figlet` is
-  dual) and are consumed through **default** imports, which is what the CJS interop reliably
-  provides — `import fsextra from 'fs-extra'`, not named destructuring. `md-to-pdf` and
+- `chalk`, `commander`, `configstore` and `inquirer` are native ESM. The rest are CommonJS
+  (`figlet` is dual) and are consumed through **default** imports, which is what the CJS interop
+  reliably provides — `import fsextra from 'fs-extra'`, not named destructuring. `md-to-pdf` and
   `plantuml-pipe` are the exceptions where named imports do work (`{ mdToPdf }`,
   `{ PlantUmlPipe }`), because their exports are statically detectable.
 - The one place a module is loaded at runtime is the user's optional `DOCSIFY_TEMPLATE`, in
@@ -63,19 +63,30 @@ step, Node runs the sources directly. Consequences worth remembering:
   ESM bindings are read-only, the result is held in a local — the old code reassigned the
   module-level `docsifyTemplate`, which leaked across rebuilds under `--watch`.
 
-**Entry / dispatch** — `index.js` → `cli.js`. `cli.js` uses `commander` **v2**, where subcommands are
-declared as bare `.option('new', ...)` and read as `program.new`, `program.config`, etc. v3+ removed
-this API entirely, so the dependency is deliberately pinned to `^2.20.3` — restructuring the option
-parsing is a prerequisite for upgrading it. It reached the tree only through `node-plantuml` until
-that was removed, so it is now a direct dependency and must stay one.
+**Entry / dispatch** — `index.js` → `cli.js`, which uses `commander` **v15**.
 
-`commander` is the **only dependency still behind latest** (v2 vs v15). Upgrading it means three
-separate breaks: the dashless `.option('new', …)` subcommand trick is rejected outright by v3+;
-v7+ moved option values off the command object to `program.opts()`; and v15 has no default export,
-so it is `import { program } from 'commander'`. There are ~24 read sites across `cli.js`,
-`cli.collect.js` (all `program.config`) and `cli.site.js` (`program.port`). Note that
-`c4builder site` currently runs a **full build and then serves** — a port to real subcommands must
-preserve that.
+The CLI surface predates commander's subcommand API: `new`, `config`, `list`, `reset`, `site` and
+`docs` are **bare words**, not flags. Commander v2 accepted them as dashless `.option('new', …)`
+declarations and exposed them as `program.new`, `program.config` and so on; v3+ rejects any flag
+without a leading dash, so they are now read as **positional arguments** (`.argument('[commands...]')`)
+and matched against the `SUBCOMMANDS` list. This surface is deliberately frozen for compatibility
+with existing tooling — notably the `find -name .c4builder -execdir c4builder \;` in the Dockerfile.
+Its equivalence to the v2 parser was verified invocation by invocation, including options before or
+after the word and several words at once (`c4builder new config` sets both, as it always did).
+
+`parseArgs` in `cli.js` is the **only** place that touches commander. It returns a plain
+`flags` object (`{ new, config, list, reset, site, docs, watch, port }`), and that is what gets
+passed to `cli.collect.js` and `cli.site.js` — they used to receive the commander instance itself.
+Keep it that way: a future parser swap should not reach past `parseArgs`.
+
+Two ordering rules in the dispatch chain are easy to break and are not obvious from the flag names:
+
+- `c4builder site` runs a **full build and then serves**; it is not a serve-only command.
+- `c4builder config` runs the wizard and then **returns without building** (`if (!flags.config)`).
+
+`-p, --port` uses an explicit `(value) => parseInt(value, 10)` coercion. Commander hands a coercion
+function `(value, previous)`, so a bare `parseInt` would use the previous value as the radix if the
+option were repeated.
 
 **Configuration** — per-project state lives in a `.c4builder` JSON file in the *user's* cwd, managed
 by `configstore`. Keys are stored camelCase (`generateLocalImages`) and read through

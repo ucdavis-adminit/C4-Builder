@@ -1,5 +1,6 @@
 import figlet from 'figlet';
-import program from 'commander';
+//v15 dropped the default export that v2 provided
+import { program } from 'commander';
 import chalk from 'chalk';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -78,63 +79,95 @@ const getOptions = (conf) => {
     };
 };
 
-export default async () => {
+//the cli surface predates commander's subcommand api: `new`, `config`, `list`, `reset`, `site` and
+//`docs` are bare words, which commander v2 accepted as dashless "options" and exposed as
+//program.new, program.config and so on. v3+ rejects any flag without a leading dash, so they are
+//read as positional arguments instead. That keeps every existing invocation working byte for byte,
+//including options placed before or after the word, and several words in one command line.
+const SUBCOMMANDS = ['new', 'config', 'list', 'reset', 'site', 'docs'];
+
+const SUBCOMMAND_HELP = [
+    '',
+    'Commands:',
+    '  new      create a new project from template',
+    '  config   change configuration for the current directory',
+    '  list     display the current configuration',
+    '  reset    clear all configuration',
+    '  site     serve the generated site',
+    '  docs     a brief explanation for the available configuration options'
+].join('\n');
+
+//resolves argv into the plain flags object the rest of the cli consumes. Nothing outside this
+//function touches commander, so the option parser can change again without a ripple.
+const parseArgs = (argv) => {
     program
+        .name('c4builder')
         .version(pkg.version)
-        .option('new', 'create a new project from template')
-        .option('config', 'change configuration for the current directory')
-        .option('list', 'display the current configuration')
-        .option('reset', 'clear all configuration')
-        .option('site', 'serve the generated site')
+        .argument('[commands...]', SUBCOMMANDS.join(' | '))
         .option('-w, --watch', 'watch for changes and rebuild')
-        .option('docs', 'a brief explanation for the available configuration options')
-        .option('-p, --port <n>', 'port used for serving the generated site', parseInt)
-        .parse(process.argv);
+        //commander passes (value, previous) to a coercion fn, so parseInt cannot be used bare:
+        //a repeated -p would feed the previous value in as the radix
+        .option('-p, --port <n>', 'port used for serving the generated site', (value) =>
+            parseInt(value, 10)
+        )
+        .addHelpText('after', SUBCOMMAND_HELP)
+        .parse(argv);
+
+    const opts = program.opts();
+    const words = new Set(program.args);
+
+    const flags = { watch: !!opts.watch, port: opts.port };
+    for (const name of SUBCOMMANDS) flags[name] = words.has(name);
+    return flags;
+};
+
+export default async () => {
+    const flags = parseArgs(process.argv);
 
     let conf = { get: () => {} };
-    if (!program.new)
+    if (!flags.new)
         conf = new Configstore(
             process.cwd().split(path.sep).splice(1).join('_'),
             {},
             { configPath: path.join(process.cwd(), '.c4builder') }
         );
 
-    if (program.docs) return cmdHelp();
+    if (flags.docs) return cmdHelp();
 
-    if (!program.new) migrateWebTheme(conf);
+    if (!flags.new) migrateWebTheme(conf);
 
     //initial options
     let options = getOptions(conf);
 
-    if (program.new || program.config || !options.HAS_RUN) clearConsole();
+    if (flags.new || flags.config || !options.HAS_RUN) clearConsole();
 
     intro();
 
-    if (!options.HAS_RUN && !program.new) {
+    if (!options.HAS_RUN && !flags.new) {
         console.log(
             `\nif you created the project using the 'c4model new' command you can just press enter and go with the default options to get a basic idea of how it works.\n`
         );
         console.log(`you can always change the configuration by running > c4builder config\n`);
     }
 
-    if (program.new) return cmdNewProject();
-    if (program.list) return cmdList(options);
+    if (flags.new) return cmdNewProject();
+    if (flags.list) return cmdList(options);
 
-    if (program.reset) {
+    if (flags.reset) {
         conf.clear();
         console.log(`configuration was reset`);
         return;
     }
 
-    await cmdCollect(options, conf, program);
-    if (!program.config) {
+    await cmdCollect(options, conf, flags);
+    if (!flags.config) {
         conf.set('hasRun', true);
 
         let isBuilding = false;
         let attemptedWatchBuild = false;
         //get options after wizard
         options = getOptions(conf);
-        if (program.watch) {
+        if (flags.watch) {
             watch(options.ROOT_FOLDER, { recursive: true }, async (evt, name) => {
                 // clearConsole();
                 // intro();
@@ -171,9 +204,9 @@ export default async () => {
         await build(options, conf);
         isBuilding = false;
 
-        if (program.site) return await cmdSite(options, program);
+        if (flags.site) return await cmdSite(options, flags);
 
-        if (options.GENERATE_WEBSITE && !program.watch) {
+        if (options.GENERATE_WEBSITE && !flags.watch) {
             console.log(chalk.gray('\nto view the generated website run'));
             console.log(`> c4builder site`);
         }

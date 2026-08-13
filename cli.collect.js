@@ -14,11 +14,11 @@ const validate = (schema) => (answers) => {
     }
 };
 
-export default async (currentConfiguration, conf, program) => {
+export default async (currentConfiguration, conf, flags) => {
     //was an implicit global before the esm conversion; modules are strict, so it has to be declared
     let responses;
 
-    if (!currentConfiguration.PROJECT_NAME || program.config) {
+    if (!currentConfiguration.PROJECT_NAME || flags.config) {
         responses = await inquirer.prompt({
             type: 'input',
             name: 'projectName',
@@ -29,7 +29,7 @@ export default async (currentConfiguration, conf, program) => {
         conf.set('projectName', responses.projectName);
     }
 
-    if (!currentConfiguration.HOMEPAGE_NAME || program.config) {
+    if (!currentConfiguration.HOMEPAGE_NAME || flags.config) {
         responses = await inquirer.prompt({
             type: 'input',
             name: 'homepageName',
@@ -40,7 +40,7 @@ export default async (currentConfiguration, conf, program) => {
         conf.set('homepageName', responses.homepageName);
     }
 
-    if (!currentConfiguration.ROOT_FOLDER || program.config) {
+    if (!currentConfiguration.ROOT_FOLDER || flags.config) {
         responses = await inquirer.prompt({
             type: 'input',
             name: 'rootFolder',
@@ -66,7 +66,7 @@ export default async (currentConfiguration, conf, program) => {
         conf.set('rootFolder', responses.rootFolder);
     }
 
-    if (!currentConfiguration.DIST_FOLDER || program.config) {
+    if (!currentConfiguration.DIST_FOLDER || flags.config) {
         responses = await inquirer.prompt({
             type: 'input',
             name: 'distFolder',
@@ -90,7 +90,7 @@ export default async (currentConfiguration, conf, program) => {
         currentConfiguration.GENERATE_PDF === undefined ||
         currentConfiguration.GENERATE_COMPLETE_PDF_FILE === undefined ||
         currentConfiguration.GENERATE_WEBSITE === undefined ||
-        program.config
+        flags.config
     ) {
         let defaults = [
             currentConfiguration.GENERATE_MD === undefined
@@ -236,7 +236,7 @@ export default async (currentConfiguration, conf, program) => {
     }
 
     let plantumlVersion, ver;
-    if (currentConfiguration.PLANTUML_VERSION === undefined || program.config) {
+    if (currentConfiguration.PLANTUML_VERSION === undefined || flags.config) {
         let defaultPlantumlVersion =
             currentConfiguration.PLANTUML_VERSION === undefined
                 ? 'latest'
@@ -305,7 +305,7 @@ export default async (currentConfiguration, conf, program) => {
         currentConfiguration.INCLUDE_BREADCRUMBS === undefined ||
         currentConfiguration.INCLUDE_LINK_TO_DIAGRAM === undefined ||
         currentConfiguration.EXCLUDE_OTHER_FILES === undefined ||
-        program.config
+        flags.config
     ) {
         let defaults = [
             currentConfiguration.INCLUDE_BREADCRUMBS === undefined
@@ -387,7 +387,7 @@ export default async (currentConfiguration, conf, program) => {
         }
     }
 
-    if (!currentConfiguration.PLANTUML_SERVER_URL || program.config) {
+    if (!currentConfiguration.PLANTUML_SERVER_URL || flags.config) {
         responses = await inquirer.prompt({
             type: 'input',
             name: 'plantumlServerUrl',
@@ -398,7 +398,7 @@ export default async (currentConfiguration, conf, program) => {
         conf.set('plantumlServerUrl', responses.plantumlServerUrl);
     }
 
-    if (!currentConfiguration.DIAGRAM_FORMAT || program.config) {
+    if (!currentConfiguration.DIAGRAM_FORMAT || flags.config) {
         responses = await inquirer.prompt({
             type: 'input',
             name: 'diagramFormat',
@@ -409,7 +409,7 @@ export default async (currentConfiguration, conf, program) => {
         conf.set('diagramFormat', responses.diagramFormat);
     }
 
-    if (!currentConfiguration.CHARSET || program.config) {
+    if (!currentConfiguration.CHARSET || flags.config) {
         responses = await inquirer.prompt({
             type: 'input',
             name: 'charset',

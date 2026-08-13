@@ -4,10 +4,10 @@ import express from 'express';
 
 const app = express();
 
-export default (currentConfiguration, program) => {
+export default (currentConfiguration, flags) => {
     if (!currentConfiguration.DIST_FOLDER) return console.log(chalk.red('No destination folder configured'));
 
-    const port = program.port || currentConfiguration.WEB_PORT;
+    const port = flags.port || currentConfiguration.WEB_PORT;
     //mounted with `use` rather than a '/*' route: express 5 rejects bare wildcard paths
     app.use(express.static(path.join(currentConfiguration.DIST_FOLDER)));
 
@@ -15,7 +15,7 @@ export default (currentConfiguration, program) => {
         app.listen(port, () => {
             console.log('serving your docsify site');
             console.log(
-                `go to ${chalk.green('http://localhost:' + (program.port || currentConfiguration.WEB_PORT))}`
+                `go to ${chalk.green('http://localhost:' + (flags.port || currentConfiguration.WEB_PORT))}`
             );
         });
     });
