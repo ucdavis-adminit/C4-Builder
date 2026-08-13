@@ -1,14 +1,12 @@
-const figlet = require('figlet');
-const inquirer = require('inquirer');
-const joi = require('joi');
-const chalk = require('chalk');
-const fs = require('fs');
-const path = require('path');
-const fsextra = require('fs-extra');
-const { plantumlVersions, c4PlantumlRef } = require('./utils');
-const Configstore = require('configstore');
+import inquirer from 'inquirer';
+import joi from 'joi';
+import chalk from 'chalk';
+import fs from 'node:fs';
+import path from 'node:path';
+import fsextra from 'fs-extra';
+import Configstore from 'configstore';
 
-const { readFile, writeFile, makeDirectory } = require('./utils.js');
+import { plantumlVersions, c4PlantumlRef, readFile, writeFile, makeDirectory } from './utils.js';
 
 const validate = (schema) => (answers) => {
     //just in case
@@ -30,7 +28,7 @@ const generateTemplate = async (dir, projectName, c4Ref) => {
                     path.join(
                         process.cwd(),
                         projectName,
-                        dir.replace(path.join(__dirname, 'template'), ''),
+                        dir.replace(path.join(import.meta.dirname, 'template'), ''),
                         file
                     )
                 );
@@ -45,7 +43,7 @@ const generateTemplate = async (dir, projectName, c4Ref) => {
                 path.join(
                     process.cwd(),
                     projectName,
-                    dir.replace(path.join(__dirname, 'template'), ''),
+                    dir.replace(path.join(import.meta.dirname, 'template'), ''),
                     mdFile
                 )
             );
@@ -58,7 +56,7 @@ const generateTemplate = async (dir, projectName, c4Ref) => {
                 path.join(
                     process.cwd(),
                     projectName,
-                    dir.replace(path.join(__dirname, 'template'), ''),
+                    dir.replace(path.join(import.meta.dirname, 'template'), ''),
                     pumlFile
                 ),
                 fileContents
@@ -75,7 +73,7 @@ const generateTemplate = async (dir, projectName, c4Ref) => {
                 path.join(
                     process.cwd(),
                     projectName,
-                    dir.replace(path.join(__dirname, 'template'), ''),
+                    dir.replace(path.join(import.meta.dirname, 'template'), ''),
                     otherFile
                 )
             );
@@ -85,7 +83,7 @@ const generateTemplate = async (dir, projectName, c4Ref) => {
     await build(dir);
 };
 
-module.exports = async () => {
+export default async () => {
     console.log('\nThis will create a new folder with the name of the project');
 
     let responses;
@@ -163,7 +161,7 @@ module.exports = async () => {
     console.log(isVSCode);
 
     await makeDirectory(projectName);
-    await generateTemplate(path.join(__dirname, 'template'), projectName, c4PlantumlRef(ver));
+    await generateTemplate(path.join(import.meta.dirname, 'template'), projectName, c4PlantumlRef(ver));
 
     let conf = new Configstore(
         path.join(process.cwd(), projectName).split(path.sep).splice(1).join('_'),
@@ -174,11 +172,13 @@ module.exports = async () => {
     conf.set('projectName', projectName);
     if (!ver.isLatest) conf.set('generateLocalImages', true);
 
-    let readme = await readFile(path.join(__dirname, 'template', 'readme.md'));
+    let readme = await readFile(path.join(import.meta.dirname, 'template', 'readme.md'));
     await writeFile(path.join(process.cwd(), projectName, 'README.MD'), `# ${projectName}\n\n${readme}`);
 
     if (isVSCode) {
-        let snippets = await readFile(path.join(__dirname, 'vendor', 'C4-PlantUML', 'C4.code-snippets'));
+        let snippets = await readFile(
+            path.join(import.meta.dirname, 'vendor', 'C4-PlantUML', 'C4.code-snippets')
+        );
         snippets = snippets.toString().replace(/{{plantumlVersion}}/g, c4PlantumlRef(ver));
         await makeDirectory(path.join(projectName, '.vscode'));
         await writeFile(path.join(process.cwd(), projectName, '.vscode', 'C4.code-snippets'), snippets);

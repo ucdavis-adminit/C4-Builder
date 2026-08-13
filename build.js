@@ -1,25 +1,27 @@
 #!/usr/bin/env node
 
-const chalk = require('chalk');
-const fs = require('fs');
-const path = require('path');
-const fsextra = require('fs-extra');
-let docsifyTemplate = require('./docsify.template.js');
-const markdownpdf = require('md-to-pdf').mdToPdf;
-const { PlantUmlPipe } = require('plantuml-pipe');
-const http = require('http');
+import chalk from 'chalk';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import http from 'node:http';
+import https from 'node:https';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import fsextra from 'fs-extra';
+import defaultDocsifyTemplate from './docsify.template.js';
+import { mdToPdf as markdownpdf } from 'md-to-pdf';
+import { PlantUmlPipe } from 'plantuml-pipe';
 
 const DIST_BACKUP_FOLDER_SUFFIX = '_bk';
 
-const {
+import {
     encodeURIPath,
     makeDirectory,
     readFile,
     writeFile,
     plantUmlServerUrl,
     plantumlVersions
-} = require('./utils.js');
-const { date } = require('joi');
+} from './utils.js';
 
 const getMime = (format) => {
     if (format == 'svg') return `image/svg+xml`;
@@ -30,7 +32,7 @@ const httpGet = async (url) => {
     // return new pending promise
     return new Promise((resolve, reject) => {
         // select http or https module, depending on reqested url
-        const lib = url.startsWith('https') ? require('https') : require('http');
+        const lib = url.startsWith('https') ? https : http;
         const request = lib.get(url, (response) => {
             // handle http errors
             if (response.statusCode < 200 || response.statusCode > 299) {
@@ -216,8 +218,7 @@ const generateImages = async (tree, options, onImageGenerated, conf) => {
     if (options.PLANTUML_VERSION === 'latest') ver = plantumlVersions.find((v) => v.isLatest);
     if (!ver) throw new Error(`PlantUML version ${options.PLANTUML_VERSION} not supported`);
 
-    const jarPath = path.join(__dirname, 'vendor', ver.jar);
-    const crypto = require('crypto');
+    const jarPath = path.join(import.meta.dirname, 'vendor', ver.jar);
 
     //describe all the work first so unchanged diagrams can be restored from the backup folder
     //and everything left over can be batched into as few java processes as possible
@@ -784,8 +785,15 @@ const generateWebMD = async (tree, options) => {
         );
     }
 
+    //a custom template lives in the user's project, so it is resolved against their cwd and loaded
+    //dynamically. import() handles both a cjs `module.exports = fn` and an esm `export default fn`,
+    //placing either on .default; the local binding replaces the module-level reassignment that
+    //cjs allowed, which under watch mode used to persist across builds
+    let docsifyTemplate = defaultDocsifyTemplate;
     if (options.DOCSIFY_TEMPLATE && options.DOCSIFY_TEMPLATE !== '') {
-        docsifyTemplate = require(path.join(process.cwd(), options.DOCSIFY_TEMPLATE));
+        const templateUrl = pathToFileURL(path.resolve(process.cwd(), options.DOCSIFY_TEMPLATE));
+        const templateModule = await import(templateUrl.href);
+        docsifyTemplate = templateModule.default || templateModule;
     }
 
     //docsify homepage
@@ -817,7 +825,7 @@ const generateWebMD = async (tree, options) => {
     return Promise.all(filePromises);
 };
 
-const build = async (options, conf) => {
+export const build = async (options, conf) => {
     let start_date = new Date();
     const bkFolderName = options.DIST_FOLDER + DIST_BACKUP_FOLDER_SUFFIX;
 
@@ -881,4 +889,3 @@ const build = async (options, conf) => {
 
     console.log(chalk.green(`built in ${(new Date() - start_date) / 1000} seconds`));
 };
-exports.build = build;

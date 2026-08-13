@@ -40,6 +40,27 @@ then `cd` into it and run `node /path/to/index.js`), not in this repo root.
 
 Flat set of `cli.*.js` modules dispatched from `cli.js`, plus `build.js` which does all the real work.
 
+**Module system** — the package is **ESM** (`"type": "module"` in `package.json`); there is no build
+step, Node runs the sources directly. Consequences worth remembering:
+
+- Relative imports need the **`.js` extension** (`./cli.help.js`, not `./cli.help`).
+- `__dirname` does not exist; the sources use `import.meta.dirname` (`build.js`, `cli.new.js`,
+  `cli.js`). It resolves to the *checkout*, which is what the jar, template, and `pdf.css` lookups
+  want — user paths go through `process.cwd()` instead.
+- Modules are always strict, so an undeclared assignment is a `ReferenceError` rather than an
+  implicit global. `cli.collect.js` relied on one (`responses`) and now declares it.
+- `package.json` cannot be `require`d for the version string; `cli.js` reads and parses it via
+  `new URL('./package.json', import.meta.url)`, avoiding a JSON import attribute.
+- Every dependency is still CommonJS except `figlet` (dual). They are consumed through **default**
+  imports, which is what the CJS interop reliably provides — `import fsextra from 'fs-extra'`, not
+  named destructuring. `md-to-pdf` and `plantuml-pipe` are the exceptions where named imports do
+  work (`{ mdToPdf }`, `{ PlantUmlPipe }`), because their exports are statically detectable.
+- The one place a module is loaded at runtime is the user's optional `DOCSIFY_TEMPLATE`, in
+  `generateWebMD`. It uses `await import(pathToFileURL(...).href)` and takes `.default || module`,
+  which accepts both a CJS `module.exports = fn` and an ESM `export default fn` template. Because
+  ESM bindings are read-only, the result is held in a local — the old code reassigned the
+  module-level `docsifyTemplate`, which leaked across rebuilds under `--watch`.
+
 **Entry / dispatch** — `index.js` → `cli.js`. `cli.js` uses `commander` **v2**, where subcommands are
 declared as bare `.option('new', ...)` and read as `program.new`, `program.config`, etc. v3+ removed
 this API entirely, so the dependency is deliberately pinned to `^2.20.3` — restructuring the option
@@ -135,9 +156,8 @@ publishes branches for old releases (newest is `1.2021.12`) plus `latest`, so a 
 directly as the ref produces a 404 include. `c4PlantumlRef()` therefore falls back to `latest`
 unless an entry sets `c4Ref` explicitly. `isLatest` also gates
 whether "generate diagram images locally" is offered — non-latest versions force local generation on,
-because the public PlantUML server only understands current syntax. `generateImages()` sets
-`process.env.PLANTUML_HOME` and re-`require`s `node-plantuml` inside the loop; that is deliberate
-(see the comment there), not accidental.
+because the public PlantUML server only understands current syntax. `generateImages()` resolves the
+selected entry to `vendor/<jar>` and hands that path to `plantuml-pipe`.
 
 ### Project template
 

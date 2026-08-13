@@ -14,7 +14,7 @@
 //v5 package but contains a v4.13.1 compatibility build, so it is deliberately not used.
 const DOCSIFY_CDN = '//cdn.jsdelivr.net/npm/docsify@5/dist';
 
-module.exports = (options) => {
+export default (options) => {
     //v5 requires the core theme stylesheet to be linked; add-ons must come after it
     const themeAddon = options.stylesheet ? `\n    <link rel="stylesheet" href="${options.stylesheet}">` : '';
 

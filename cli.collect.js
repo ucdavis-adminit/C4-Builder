@@ -1,9 +1,9 @@
-const inquirer = require('inquirer');
-const joi = require('joi');
-const fs = require('fs');
-const path = require('path');
-const chalk = require('chalk');
-const { plantumlVersions, c4PlantumlRef, DEFAULT_WEB_THEME } = require('./utils');
+import inquirer from 'inquirer';
+import joi from 'joi';
+import fs from 'node:fs';
+import path from 'node:path';
+import chalk from 'chalk';
+import { plantumlVersions, c4PlantumlRef, DEFAULT_WEB_THEME } from './utils.js';
 
 const validate = (schema) => (answers) => {
     //just in case
@@ -14,7 +14,10 @@ const validate = (schema) => (answers) => {
     }
 };
 
-module.exports = async (currentConfiguration, conf, program) => {
+export default async (currentConfiguration, conf, program) => {
+    //was an implicit global before the esm conversion; modules are strict, so it has to be declared
+    let responses;
+
     if (!currentConfiguration.PROJECT_NAME || program.config) {
         responses = await inquirer.prompt({
             type: 'input',
@@ -276,7 +279,7 @@ module.exports = async (currentConfiguration, conf, program) => {
     }
     ver = plantumlVersions.find((v) => v.version === plantumlVersion);
     if (plantumlVersion === 'latest') ver = plantumlVersions.find((v) => v.isLatest);
-    if (!ver) throw new Error(`PlantUML version ${options.PLANTUML_VERSION} not supported`);
+    if (!ver) throw new Error(`PlantUML version ${plantumlVersion} not supported`);
     if (!ver.isLatest) {
         console.log(
             chalk.bold(

@@ -1,14 +1,14 @@
-const fs = require('fs');
-const zlib = require('node:zlib');
+import fs from 'node:fs';
+import zlib from 'node:zlib';
 
-const makeDirectory = (path) =>
+export const makeDirectory = (path) =>
     new Promise((resolve) => {
         fs.mkdir(path, () => {
             return resolve();
         });
     });
 
-const readFile = (path, type) =>
+export const readFile = (path, type) =>
     new Promise((resolve, reject) => {
         fs.readFile(path, type, (err, data) => {
             if (err) return reject(err);
@@ -17,7 +17,7 @@ const readFile = (path, type) =>
         });
     });
 
-const writeFile = (path, data) =>
+export const writeFile = (path, data) =>
     new Promise((resolve, reject) => {
         fs.writeFile(path, data, (err, res) => {
             if (err) return reject(err);
@@ -26,11 +26,11 @@ const writeFile = (path, data) =>
         });
     });
 
-const writeOnSameLine = async (message, fn) => {
+export const writeOnSameLine = async (message, fn) => {
     process.stdout.write(`${message}\r`);
 };
 
-const encodeURIPath = (path) => {
+export const encodeURIPath = (path) => {
     path = path.split('\\').join('/');
     return encodeURI(path);
 };
@@ -117,10 +117,10 @@ const urlTextFrom = (s) => {
     }
 };
 
-const plantUmlServerUrl = (baseURL, imageFormat, content) =>
+export const plantUmlServerUrl = (baseURL, imageFormat, content) =>
     `${baseURL}/${imageFormat}/0/${urlTextFrom(content)}`;
 
-const clearConsole = () => {
+export const clearConsole = () => {
     process.stdout.write('\x1b[2J');
     process.stdout.write('\x1b[0f');
 };
@@ -128,7 +128,7 @@ const clearConsole = () => {
 //c4Ref is the adrianvlupu/C4-PlantUML git ref that the generated .puml !include urls point at.
 //that repo only publishes branches for older releases, so newer jars fall back to 'latest'
 //(see c4PlantumlRef) rather than producing a 404 include.
-const plantumlVersions = [
+export const plantumlVersions = [
     {
         version: '1.2022.3',
         jar: 'plantuml-1.2022.3.jar'
@@ -144,27 +144,13 @@ const plantumlVersions = [
     }
 ];
 
-const c4PlantumlRef = (ver) => (ver && ver.c4Ref) || 'latest';
+export const c4PlantumlRef = (ver) => (ver && ver.c4Ref) || 'latest';
 
 //docsify v5 ships a core theme plus optional add-ons, replacing the v4 lib/themes stylesheets.
 //keys are the v4 theme file names so old configs can be mapped onto their v5 equivalent.
-const DOCSIFY_V5_THEME_ADDONS = {
+export const DOCSIFY_V5_THEME_ADDONS = {
     vue: '//cdn.jsdelivr.net/npm/docsify@5/dist/themes/addons/vue.min.css',
     dark: '//cdn.jsdelivr.net/npm/docsify@5/dist/themes/addons/core-dark.min.css'
 };
 
-const DEFAULT_WEB_THEME = DOCSIFY_V5_THEME_ADDONS.vue;
-
-module.exports = {
-    makeDirectory,
-    readFile,
-    writeFile,
-    encodeURIPath,
-    writeOnSameLine,
-    clearConsole,
-    plantUmlServerUrl,
-    plantumlVersions,
-    c4PlantumlRef,
-    DOCSIFY_V5_THEME_ADDONS,
-    DEFAULT_WEB_THEME
-};
+export const DEFAULT_WEB_THEME = DOCSIFY_V5_THEME_ADDONS.vue;

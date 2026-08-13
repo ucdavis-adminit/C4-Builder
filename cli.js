@@ -1,20 +1,24 @@
-const figlet = require('figlet');
-const program = require('commander');
-const package = require('./package.json');
-const chalk = require('chalk');
-const path = require('path');
+import figlet from 'figlet';
+import program from 'commander';
+import chalk from 'chalk';
+import fs from 'node:fs';
+import path from 'node:path';
 
-const Configstore = require('configstore');
+import Configstore from 'configstore';
 
-const cmdHelp = require('./cli.help');
-const cmdNewProject = require('./cli.new');
-const cmdList = require('./cli.list');
-const cmdSite = require('./cli.site');
-const cmdCollect = require('./cli.collect');
-const { build } = require('./build');
-const watch = require('node-watch');
+import cmdHelp from './cli.help.js';
+import cmdNewProject from './cli.new.js';
+import cmdList from './cli.list.js';
+import cmdSite from './cli.site.js';
+import cmdCollect from './cli.collect.js';
+import { build } from './build.js';
+import watch from 'node-watch';
 
-const { clearConsole, DOCSIFY_V5_THEME_ADDONS } = require('./utils.js');
+import { clearConsole, DOCSIFY_V5_THEME_ADDONS } from './utils.js';
+
+//read rather than imported: a json import attribute would tie this to the
+//`with { type: 'json' }` syntax for the sake of one version string
+const pkg = JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url), 'utf-8'));
 
 //supportSearch used to be collected as free text, so 'false' can arrive as a string
 const toBoolean = (value) => (typeof value === 'string' ? value.trim().toLowerCase() !== 'false' : !!value);
@@ -60,7 +64,7 @@ const getOptions = (conf) => {
         INCLUDE_BREADCRUMBS: conf.get('includeBreadcrumbs'),
         INCLUDE_TABLE_OF_CONTENTS: conf.get('includeTableOfContents'),
         INCLUDE_LINK_TO_DIAGRAM: conf.get('includeLinkToDiagram'),
-        PDF_CSS: conf.get('pdfCss') || path.join(__dirname, 'pdf.css'),
+        PDF_CSS: conf.get('pdfCss') || path.join(import.meta.dirname, 'pdf.css'),
         DIAGRAMS_ON_TOP: conf.get('diagramsOnTop'),
         CHARSET: conf.get('charset'),
         WEB_PORT: conf.get('webPort'),
@@ -74,9 +78,9 @@ const getOptions = (conf) => {
     };
 };
 
-module.exports = async () => {
+export default async () => {
     program
-        .version(package.version)
+        .version(pkg.version)
         .option('new', 'create a new project from template')
         .option('config', 'change configuration for the current directory')
         .option('list', 'display the current configuration')
