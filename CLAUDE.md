@@ -89,11 +89,15 @@ function `(value, previous)`, so a bare `parseInt` would use the previous value 
 option were repeated.
 
 **Configuration** — per-project state lives in a `.c4builder` JSON file in the *user's* cwd, managed
-by `configstore`. Keys are stored camelCase (`generateLocalImages`) and read through
-`getOptions(conf)` in `cli.js`, which maps them to an UPPER_SNAKE options object
-(`GENERATE_LOCAL_IMAGES`) passed everywhere else. **Adding a config option means editing four
-places**: the `getOptions` map (`cli.js`), the inquirer wizard (`cli.collect.js`), the display
-(`cli.list.js`), and the help text (`cli.help.js`).
+by `configstore`. Keys are stored camelCase (`diagramFormat`) and read through `getOptions(conf)`
+in `cli.js`, which maps them to an UPPER_SNAKE options object (`DIAGRAM_FORMAT`) passed everywhere
+else. **Adding a config option means editing four places**: the `getOptions` map (`cli.js`), the
+inquirer wizard (`cli.collect.js`), the display (`cli.list.js`), and the help text (`cli.help.js`).
+
+Diagram rendering is always local, using the bundled PlantUML jar — there is no remote-server
+option (there used to be: a `GENERATE_LOCAL_IMAGES` toggle and a `PLANTUML_SERVER_URL` config, plus
+`plantUmlServerUrl()` in `utils.js`, were removed so nothing is ever sent off-machine). Java and
+Graphviz are therefore an unconditional requirement, not something gated by `PLANTUML_VERSION`.
 
 `hasRun` is the flag that suppresses the wizard on subsequent runs; `checksums` is written by the
 build, not the wizard. The stray `.c4builder` in this repo root is a side effect of running the CLI
@@ -115,25 +119,28 @@ style. Two v10+ rules constrain it:
 
 1. `generateTree()` recursively reads `ROOT_FOLDER` into a flat array of items
    (`{dir, name, level, parent, mdFiles, pumlFiles, descendants}`), mirrors the directory structure
-   into `DIST_FOLDER`, and copies non-md/puml files across.
-2. `generateImages()` renders each `.puml` (only when `GENERATE_LOCAL_IMAGES`) — see below.
+   into `DIST_FOLDER`, and copies non-md/puml files across. Each `.puml` file is split by
+   `splitPumlBlocks()` into one `item.pumlFiles` entry per `@start.../@end...` block it contains —
+   see "Diagram rendering" below.
+2. `generateImages()` renders every diagram (unconditional, always local) — see below.
 3. Five independent generators consume the same tree: `generateMD`, `generateWebMD`,
    `generateCompleteMD`, `generateCompletePDF`, `generatePDF`.
 
 Every generator delegates to `compileDocument(md, item, options, getDiagram)`. The shared logic —
 inline `![x](y.puml)` substitution, appending un-referenced diagrams, `DIAGRAMS_ON_TOP` ordering —
 lives there; each generator supplies only its own `getDiagram` callback, which decides between a
-local relative path, a deflate-encoded PlantUML server URL (`plantUmlServerUrl` in `utils.js`), a
-base64 data URI (`EMBED_DIAGRAM`), or a plain link (`INCLUDE_LINK_TO_DIAGRAM`). **A change to
-diagram handling usually has to be made in all five callbacks** — they are near-duplicates that
-differ subtly in relative-path construction.
+plain image reference, a base64 data URI (`EMBED_DIAGRAM`), or a plain link
+(`INCLUDE_LINK_TO_DIAGRAM`). **A change to diagram handling usually has to be made in all five
+callbacks** — they are near-duplicates that differ subtly in relative-path construction. All five,
+plus `generateImages()`, build a diagram's output filename via the shared `diagramBaseName()`
+helper in `build.js` rather than `path.parse(pumlFile.dir).name` directly, so that a multi-block
+file's index/slug suffix (see below) only has to be computed in one place.
 
 ### Invariants worth knowing
 
-- `DIST_FOLDER` is wiped at the start of every build. When `GENERATE_LOCAL_IMAGES` is on, it is
-  instead renamed to `<dist>_bk` and used as an image cache: `.puml` SHA-256 checksums stored in
-  config are compared, unchanged diagrams are copied back rather than re-rendered, and `_bk` is
-  removed at the end.
+- `DIST_FOLDER` is wiped at the start of every build, first renamed to `<dist>_bk` and used as an
+  image cache: `.puml` SHA-256 checksums stored in config are compared, unchanged diagrams are
+  copied back rather than re-rendered, and `_bk` is removed at the end.
 - Files and folders whose name starts with `_` are excluded from the tree (they are still copied as
   "other files" unless `EXCLUDE_OTHER_FILES`).
 - Output filenames are fixed constants in `getOptions`: `README.md` for markdown output, `HOME.md`
@@ -157,6 +164,19 @@ in `utils.js` (buble/pure have no v5 equivalent and fall back to core only).
 
 ### Diagram rendering
 
+A `.puml` file may contain multiple `@start.../@end...` blocks; each is an independent diagram, not
+a single multi-page image. `splitPumlBlocks()` (`build.js`) splits a file's content on every
+`@start<kind>` line during `generateTree()`, so `item.pumlFiles` holds one entry per block
+(`{dir, content, isDitaa, blockIndex, blockCount, blockName}`) rather than one per file. `isDitaa`
+is tested per block, not per file, since a mixed file is technically possible. A single-block file
+still produces exactly one entry (`blockCount: 1`), so its behavior is unchanged.
+
+`diagramBaseName(pumlFile)` (`build.js`) turns one entry into an output basename: for
+`blockCount <= 1` it's the plain `path.parse(pumlFile.dir).name`, same as always; for a multi-block
+file it's `<name>-<zero-padded index>[-<slug of blockName>]`, e.g. `sequence-01-login-flow.svg` —
+`blockName` comes from PlantUML's own `@startuml <name>` convention (whatever follows the
+`@start<kind>` keyword on that line) and is dropped if the block didn't set one.
+
 `generateImages()` renders through `plantuml-pipe`, which keeps one `java` process alive and streams
 many diagrams through PlantUML's `-pipe` mode. JVM startup dominates rendering cost, so this is worth
 several times the wall-clock on real projects — but it constrains how the work can be grouped:
@@ -166,15 +186,18 @@ several times the wall-clock on real projects — but it constrains how the work
   the file being rendered. The path does accept a list, so a single process for the whole tree is
   technically possible — and would silently let one folder's `shared.puml` shadow another's. Ditaa
   diagrams force `png` while everything else uses `DIAGRAM_FORMAT`, hence format in the key too.
-- **Output chunks are counted, not assumed 1:1.** PlantUML emits one image per `@start` block, so a
-  file containing several blocks yields several chunks. `countDiagrams()` reads the expected count
-  per file and concatenates that many, which both preserves the old single-file-per-`.puml` output
-  and stops one multi-diagram file from shifting every later file in its batch onto the wrong image.
+- **Output chunks map 1:1 to jobs.** Because `splitPumlBlocks()` already guarantees each job's
+  `content` is exactly one block, `renderBatch()` no longer needs to count or accumulate chunks (it
+  used to, before splitting existed, and got the count-but-still-one-file-per-source-file case
+  wrong — multiple diagrams in one file landed in a single, corrupted output file) — each `data`
+  event from `puml.out` writes directly to `jobs[index]` and advances.
 - Chunks arrive as Buffers for `png` and strings for text formats (`plantuml-pipe` swaps splitters),
   so they are normalised to Buffers before writing — do not add an encoding.
 
 Diagrams are fed from the content already read into the tree, not re-read from disk. Cache hits are
-resolved before batching, so unchanged diagrams never reach a java process at all.
+resolved before batching, so unchanged diagrams never reach a java process at all — and since each
+block is checksummed independently, editing one block of a multi-block file only re-renders that
+block, not its siblings.
 
 ### PlantUML versions
 

@@ -124,7 +124,7 @@ export default async () => {
                 };
             })
             .concat({
-                name: 'latest (compatible with plantuml online server)',
+                name: 'latest',
                 value: 'latest'
             })
     });
@@ -132,26 +132,12 @@ export default async () => {
     let ver = plantumlVersions.find((v) => v.version === plantumlVersion);
     if (plantumlVersion === 'latest') ver = plantumlVersions.find((v) => v.isLatest);
     if (!ver) throw new Error(`PlantUML version ${plantumlVersion} not supported`);
-    if (!ver.isLatest) {
-        console.log(chalk.bold(chalk.yellow('WARNING:')));
-        console.log(
-            chalk.bold(
-                chalk.yellow(
-                    `Generating diagram images using the online plantuml server will break on version ${ver.version}.`
-                )
-            )
-        );
-        console.log(
-            chalk.bold(chalk.yellow(`The build will generate diagram images using the included ${ver.jar}.`))
-        );
-        console.log(
-            chalk.bold(
-                chalk.yellow(
-                    'Make sure you have java and graphviz installed (https://plantuml.com/starting).'
-                )
-            )
-        );
-    }
+    console.log(
+        chalk.bold(chalk.yellow(`Diagram images will be generated locally using the included ${ver.jar}.`))
+    );
+    console.log(
+        chalk.bold(chalk.yellow('Make sure you have java and graphviz installed (https://plantuml.com/starting).'))
+    );
 
     responses = await inquirer.prompt({
         type: 'confirm',
@@ -172,7 +158,6 @@ export default async () => {
     );
     conf.set('plantumlVersion', plantumlVersion);
     conf.set('projectName', projectName);
-    if (!ver.isLatest) conf.set('generateLocalImages', true);
 
     let readme = await readFile(path.join(import.meta.dirname, 'template', 'readme.md'));
     await writeFile(path.join(process.cwd(), projectName, 'README.MD'), `# ${projectName}\n\n${readme}`);

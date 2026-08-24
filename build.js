@@ -3,8 +3,6 @@
 import chalk from 'chalk';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import http from 'node:http';
-import https from 'node:https';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import fsextra from 'fs-extra';
@@ -14,44 +12,50 @@ import { PlantUmlPipe } from 'plantuml-pipe';
 
 const DIST_BACKUP_FOLDER_SUFFIX = '_bk';
 
-import {
-    encodeURIPath,
-    makeDirectory,
-    readFile,
-    writeFile,
-    plantUmlServerUrl,
-    plantumlVersions
-} from './utils.js';
+import { encodeURIPath, makeDirectory, readFile, writeFile, plantumlVersions } from './utils.js';
 
 const getMime = (format) => {
     if (format == 'svg') return `image/svg+xml`;
     return `image/${format}`;
 };
 
-const httpGet = async (url) => {
-    // return new pending promise
-    return new Promise((resolve, reject) => {
-        // select http or https module, depending on reqested url
-        const lib = url.startsWith('https') ? https : http;
-        const request = lib.get(url, (response) => {
-            // handle http errors
-            if (response.statusCode < 200 || response.statusCode > 299) {
-                reject(new Error('Failed to load page ' + url + ', status code: ' + response.statusCode));
-            }
-            // temporary data holder
-            const body = [];
-            // on every content chunk, push it to the data array
-            response.on('data', (chunk) => body.push(chunk));
-            // we are done, resolve promise with those joined chunks
-            response.on('end', () => resolve(Buffer.concat(body).toString('base64')));
-        });
-        // handle connection errors of the request
-        request.on('error', (err) => reject(err));
+const getFolderName = (dir, root, homepage) => {
+    return dir === root ? homepage : path.parse(dir).base;
+};
+
+//a .puml file can hold several @start.../@end... blocks; each one is an independent diagram.
+//splits on every @start line so each block can be rendered and named on its own downstream.
+const splitPumlBlocks = (content) => {
+    const startRe = /^[ \t]*@start[a-z]*[ \t]*(.*)$/gim;
+    const starts = [];
+    let m;
+    while ((m = startRe.exec(content)) !== null) {
+        starts.push({ index: m.index, name: m[1].trim() });
+    }
+    if (starts.length <= 1) return [{ content, name: starts[0] ? starts[0].name : '' }];
+
+    return starts.map((s, i) => {
+        const end = i + 1 < starts.length ? starts[i + 1].index : content.length;
+        return { content: content.slice(s.index, end).trimEnd() + '\n', name: s.name };
     });
 };
 
-const getFolderName = (dir, root, homepage) => {
-    return dir === root ? homepage : path.parse(dir).base;
+const slugify = (s) =>
+    s
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '');
+
+//filename/caption base for one diagram. Unchanged for a single-block file; a multi-block file
+//gets a zero-padded index (keeps image order stable) plus a slug of its @start<kind> name, if any.
+const diagramBaseName = (pumlFile) => {
+    const fileBase = path.parse(pumlFile.dir).name;
+    if (!pumlFile.blockCount || pumlFile.blockCount <= 1) return fileBase;
+
+    const width = Math.max(2, String(pumlFile.blockCount).length);
+    const index = String(pumlFile.blockIndex + 1).padStart(width, '0');
+    const slug = pumlFile.blockName ? slugify(pumlFile.blockName) : '';
+    return `${fileBase}-${index}${slug ? '-' + slug : ''}`;
 };
 
 const generateTree = async (dir, options) => {
@@ -101,16 +105,9 @@ const generateTree = async (dir, options) => {
             if (fs.statSync(path.join(dir, file)).isDirectory()) {
                 // console.log(chalk.blue(`Processing ${path.join(dir, file)}`));
                 item.descendants.push(file);
-                //create corresponding dist folder
-                if (
-                    options.GENERATE_WEBSITE ||
-                    options.GENERATE_MD ||
-                    options.GENERATE_PDF ||
-                    options.GENERATE_LOCAL_IMAGES
-                )
-                    await makeDirectory(
-                        path.join(options.DIST_FOLDER, dir.replace(options.ROOT_FOLDER, ''), file)
-                    );
+                //create corresponding dist folder (always needed: local image generation is
+                //unconditional, regardless of which document outputs are enabled)
+                await makeDirectory(path.join(options.DIST_FOLDER, dir.replace(options.ROOT_FOLDER, ''), file));
 
                 await build(path.join(dir, file), dir);
             }
@@ -123,12 +120,22 @@ const generateTree = async (dir, options) => {
         }
         const pumlFiles = files.filter((x) => path.extname(x).toLowerCase() === '.puml');
         for (const pumlFile of pumlFiles) {
-            const fileContents = await readFile(path.join(dir, pumlFile));
-            const isDitaa = !!(fileContents ? fileContents.toString() : '').match(/(@startditaa)/gi);
-            item.pumlFiles.push({ dir: pumlFile, content: fileContents, isDitaa });
+            const fileContents = (await readFile(path.join(dir, pumlFile))).toString();
+            const blocks = splitPumlBlocks(fileContents);
+            blocks.forEach((block, blockIndex) => {
+                const isDitaa = !!block.content.match(/(@startditaa)/gi);
+                item.pumlFiles.push({
+                    dir: pumlFile,
+                    content: block.content,
+                    isDitaa,
+                    blockIndex,
+                    blockCount: blocks.length,
+                    blockName: block.name
+                });
+            });
         }
         item.pumlFiles.sort(function (a, b) {
-            return ('' + a.dir).localeCompare(b.dir);
+            return ('' + a.dir).localeCompare(b.dir) || a.blockIndex - b.blockIndex;
         });
 
         //copy all other files
@@ -156,16 +163,10 @@ const generateTree = async (dir, options) => {
     return tree;
 };
 
-//plantuml emits one image per @start block, so a file holding several diagrams produces
-//several chunks on the output stream. Counting them keeps the stream aligned with the files
-//being written; a file with more than one block still lands in a single image file, as before.
-const countDiagrams = (content) => {
-    const blocks = content.match(/^[ \t]*@start[a-z]*/gim);
-    return blocks ? blocks.length : 1;
-};
-
 //renders one batch of diagrams through a single java process. Every diagram in the batch must
 //share an include path and an output format, because both are fixed for the life of the process.
+//Each job's content is exactly one @start/@end block (split out in generateTree), so plantuml's
+//pipe output maps one chunk to one job, in order.
 const renderBatch = (jobs, jarPath, charset, onImageGenerated) =>
     new Promise((resolve, reject) => {
         const puml = new PlantUmlPipe({
@@ -176,19 +177,11 @@ const renderBatch = (jobs, jarPath, charset, onImageGenerated) =>
         });
 
         let index = 0;
-        let expected = countDiagrams(jobs[0].content);
-        let chunks = [];
 
         puml.out.on('data', (chunk) => {
-            chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-            if (--expected > 0) return;
-
-            fs.writeFileSync(jobs[index].filePath, Buffer.concat(chunks));
-            chunks = [];
+            fs.writeFileSync(jobs[index].filePath, Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
             if (onImageGenerated) onImageGenerated();
-
             index++;
-            if (index < jobs.length) expected = countDiagrams(jobs[index].content);
         });
         puml.out.on('error', reject);
         puml.out.on('end', () => {
@@ -226,7 +219,7 @@ const generateImages = async (tree, options, onImageGenerated, conf) => {
     for (const item of tree) {
         for (const pumlFile of item.pumlFiles) {
             const format = pumlFile.isDitaa ? 'png' : options.DIAGRAM_FORMAT;
-            const imageName = `${path.parse(pumlFile.dir).name}.${format}`;
+            const imageName = `${diagramBaseName(pumlFile)}.${format}`;
             const content = '' + pumlFile.content;
 
             jobs.push({
@@ -290,10 +283,15 @@ const compileDocument = async (md, item, options, getDiagram) => {
         let pumlRef;
         while ((pumlRef = regex.exec(content)) !== null) {
             if (pumlRef && pumlRef[1]) {
-                const pumlFile = item.pumlFiles.find((x) => x.dir === pumlRef[1]);
-                if (pumlFile) {
+                //a file with several @start blocks has one item.pumlFiles entry per block; an
+                //inline reference to the file expands to all of its diagrams, in order
+                const pumlFileBlocks = item.pumlFiles.filter((x) => x.dir === pumlRef[1]);
+                if (pumlFileBlocks.length) {
                     alreadyIncludedPumls.push(pumlRef[1]);
-                    content = content.replace(pumlRef[0], await getDiagram(item, pumlFile, options));
+                    const diagramMD = (
+                        await Promise.all(pumlFileBlocks.map((pumlFile) => getDiagram(item, pumlFile, options)))
+                    ).join('\n\n');
+                    content = content.replace(pumlRef[0], diagramMD);
                 }
             }
         }
@@ -350,44 +348,31 @@ const generateCompleteMD = async (tree, options) => {
 
         //concatenate markdown files
         MD = await compileDocument(MD, item, options, async (item, pumlFile, options) => {
-            let diagramUrl = encodeURIPath(
+            const diagramUrl = encodeURIPath(
                 path.join(
                     path.dirname(pumlFile.dir),
-                    path.parse(pumlFile.dir).name + `.${pumlFile.isDitaa ? 'png' : options.DIAGRAM_FORMAT}`
+                    diagramBaseName(pumlFile) + `.${pumlFile.isDitaa ? 'png' : options.DIAGRAM_FORMAT}`
                 )
             );
-            if (!options.GENERATE_LOCAL_IMAGES)
-                diagramUrl = plantUmlServerUrl(
-                    options.PLANTUML_SERVER_URL,
-                    pumlFile.isDitaa ? 'png' : options.DIAGRAM_FORMAT,
-                    pumlFile.content
-                );
 
             if (options.EMBED_DIAGRAM) {
-                let imgContent = '';
-                if (options.GENERATE_LOCAL_IMAGES)
-                    imgContent = (
-                        await readFile(
-                            path.join(
-                                options.DIST_FOLDER,
-                                item.dir.replace(options.ROOT_FOLDER, ''),
-                                diagramUrl
-                            )
-                        )
-                    ).toString('base64');
-                else imgContent = await httpGet(diagramUrl);
+                let imgContent = (
+                    await readFile(
+                        path.join(options.DIST_FOLDER, item.dir.replace(options.ROOT_FOLDER, ''), diagramUrl)
+                    )
+                ).toString('base64');
 
-                let diagramImage = `\n![${path.parse(pumlFile.dir).name}](data:${getMime(
+                let diagramImage = `\n![${diagramBaseName(pumlFile)}](data:${getMime(
                     pumlFile.isDitaa ? 'png' : options.DIAGRAM_FORMAT
                 )};base64,${imgContent})\n`;
 
-                let diagramLink = `\n[Download ${path.parse(pumlFile.dir).name} diagram](${encodeURIPath(
+                let diagramLink = `\n[Download ${diagramBaseName(pumlFile)} diagram](${encodeURIPath(
                     path.join(item.dir.replace(options.ROOT_FOLDER, ''), diagramUrl)
                 )} ':ignore')`;
                 return diagramImage + diagramLink;
             } else {
                 let diagramImage = `![diagram](${diagramUrl})`;
-                let diagramLink = `[Go to ${path.parse(pumlFile.dir).name} diagram](${encodeURIPath(
+                let diagramLink = `[Go to ${diagramBaseName(pumlFile)} diagram](${encodeURIPath(
                     path.join(item.dir.replace(options.ROOT_FOLDER, ''), diagramUrl)
                 )})`;
                 if (!options.INCLUDE_LINK_TO_DIAGRAM)
@@ -428,18 +413,12 @@ const generateCompletePDF = async (tree, options) => {
 
         //concatenate markdown files
         MD = await compileDocument(MD, item, options, async (item, pumlFile, options) => {
-            let diagramUrl = encodeURIPath(
+            const diagramUrl = encodeURIPath(
                 path.join(
                     item.dir.replace(options.ROOT_FOLDER, ''),
-                    path.parse(pumlFile.dir).name + `.${pumlFile.isDitaa ? 'png' : options.DIAGRAM_FORMAT}`
+                    diagramBaseName(pumlFile) + `.${pumlFile.isDitaa ? 'png' : options.DIAGRAM_FORMAT}`
                 )
             );
-            if (!options.GENERATE_LOCAL_IMAGES)
-                diagramUrl = plantUmlServerUrl(
-                    options.PLANTUML_SERVER_URL,
-                    pumlFile.isDitaa ? 'png' : options.DIAGRAM_FORMAT,
-                    pumlFile.content
-                );
 
             let diagramImage = `![diagram](${diagramUrl})`;
 
@@ -550,44 +529,29 @@ const generateMD = async (tree, options, onProgress) => {
 
         //concatenate markdown files
         MD = await compileDocument(MD, item, options, async (item, pumlFile, options) => {
-            let diagramUrl = encodeURIPath(
+            const diagramUrl = encodeURIPath(
                 path.join(
                     path.dirname(pumlFile.dir),
-                    path.parse(pumlFile.dir).name + `.${pumlFile.isDitaa ? 'png' : options.DIAGRAM_FORMAT}`
+                    diagramBaseName(pumlFile) + `.${pumlFile.isDitaa ? 'png' : options.DIAGRAM_FORMAT}`
                 )
             );
-            if (!options.GENERATE_LOCAL_IMAGES)
-                diagramUrl = plantUmlServerUrl(
-                    options.PLANTUML_SERVER_URL,
-                    pumlFile.isDitaa ? 'png' : options.DIAGRAM_FORMAT,
-                    pumlFile.content
-                );
 
             if (options.EMBED_DIAGRAM) {
-                let imgContent = '';
-                if (options.GENERATE_LOCAL_IMAGES)
-                    imgContent = (
-                        await readFile(
-                            path.join(
-                                options.DIST_FOLDER,
-                                item.dir.replace(options.ROOT_FOLDER, ''),
-                                diagramUrl
-                            )
-                        )
-                    ).toString('base64');
-                else imgContent = await httpGet(diagramUrl);
+                let imgContent = (
+                    await readFile(
+                        path.join(options.DIST_FOLDER, item.dir.replace(options.ROOT_FOLDER, ''), diagramUrl)
+                    )
+                ).toString('base64');
 
-                let diagramImage = `\n![${path.parse(pumlFile.dir).name}](data:${getMime(
+                let diagramImage = `\n![${diagramBaseName(pumlFile)}](data:${getMime(
                     pumlFile.isDitaa ? 'png' : options.DIAGRAM_FORMAT
                 )};base64,${imgContent})\n`;
 
-                let diagramLink = `[Download ${
-                    path.parse(pumlFile.dir).name
-                } diagram](${diagramUrl} ':ignore')`;
+                let diagramLink = `[Download ${diagramBaseName(pumlFile)} diagram](${diagramUrl} ':ignore')`;
                 return diagramImage + diagramLink;
             } else {
                 let diagramImage = `![diagram](${diagramUrl})`;
-                let diagramLink = `[Go to ${path.parse(pumlFile.dir).name} diagram](${diagramUrl})`;
+                let diagramLink = `[Go to ${diagramBaseName(pumlFile)} diagram](${diagramUrl})`;
                 if (!options.INCLUDE_LINK_TO_DIAGRAM)
                     //img
                     return diagramImage;
@@ -629,15 +593,9 @@ const generatePDF = async (tree, options, onProgress) => {
 
         //concatenate markdown files
         MD = await compileDocument(MD, item, options, async (item, pumlFile, options) => {
-            let diagramUrl = encodeURIPath(
-                path.parse(pumlFile.dir).name + `.${pumlFile.isDitaa ? 'png' : options.DIAGRAM_FORMAT}`
+            const diagramUrl = encodeURIPath(
+                diagramBaseName(pumlFile) + `.${pumlFile.isDitaa ? 'png' : options.DIAGRAM_FORMAT}`
             );
-            if (!options.GENERATE_LOCAL_IMAGES)
-                diagramUrl = plantUmlServerUrl(
-                    options.PLANTUML_SERVER_URL,
-                    pumlFile.isDitaa ? 'png' : options.DIAGRAM_FORMAT,
-                    pumlFile.content
-                );
 
             let diagramImage = `![diagram](${diagramUrl})`;
 
@@ -725,45 +683,30 @@ const generateWebMD = async (tree, options) => {
 
         //concatenate markdown files
         MD = await compileDocument(MD, item, options, async (item, pumlFile, options) => {
-            let diagramUrl = encodeURIPath(
+            const diagramUrl = encodeURIPath(
                 path.join(
                     path.dirname(pumlFile.dir),
-                    path.parse(pumlFile.dir).name + `.${pumlFile.isDitaa ? 'png' : options.DIAGRAM_FORMAT}`
+                    diagramBaseName(pumlFile) + `.${pumlFile.isDitaa ? 'png' : options.DIAGRAM_FORMAT}`
                 )
             );
-            if (!options.GENERATE_LOCAL_IMAGES)
-                diagramUrl = plantUmlServerUrl(
-                    options.PLANTUML_SERVER_URL,
-                    pumlFile.isDitaa ? 'png' : options.DIAGRAM_FORMAT,
-                    pumlFile.content
-                );
 
             if (options.EMBED_DIAGRAM) {
-                let imgContent = '';
-                if (options.GENERATE_LOCAL_IMAGES)
-                    imgContent = (
-                        await readFile(
-                            path.join(
-                                options.DIST_FOLDER,
-                                item.dir.replace(options.ROOT_FOLDER, ''),
-                                diagramUrl
-                            )
-                        )
-                    ).toString('base64');
-                else imgContent = await httpGet(diagramUrl);
+                let imgContent = (
+                    await readFile(
+                        path.join(options.DIST_FOLDER, item.dir.replace(options.ROOT_FOLDER, ''), diagramUrl)
+                    )
+                ).toString('base64');
 
-                let diagramImage = `\n![${path.parse(pumlFile.dir).name}](data:${getMime(
+                let diagramImage = `\n![${diagramBaseName(pumlFile)}](data:${getMime(
                     pumlFile.isDitaa ? 'png' : options.DIAGRAM_FORMAT
                 )};base64,${imgContent})\n`;
 
-                let diagramLink = `[Download ${
-                    path.parse(pumlFile.dir).name
-                } diagram](${diagramUrl} ':ignore')`;
+                let diagramLink = `[Download ${diagramBaseName(pumlFile)} diagram](${diagramUrl} ':ignore')`;
 
                 return diagramImage + diagramLink;
             } else {
                 let diagramImage = `![diagram](${diagramUrl})`;
-                let diagramLink = `[Go to ${path.parse(pumlFile.dir).name} diagram](${diagramUrl})`;
+                let diagramLink = `[Go to ${diagramBaseName(pumlFile)} diagram](${diagramUrl})`;
                 if (!options.INCLUDE_LINK_TO_DIAGRAM)
                     //img
                     return diagramImage;
@@ -829,15 +772,11 @@ export const build = async (options, conf) => {
     let start_date = new Date();
     const bkFolderName = options.DIST_FOLDER + DIST_BACKUP_FOLDER_SUFFIX;
 
-    // Generating local images, remove old backup image folder, rename current dist folder to new backup
-    if (options.GENERATE_LOCAL_IMAGES) {
-        await fsextra.removeSync(bkFolderName);
-        if (await fsextra.existsSync(options.DIST_FOLDER)) {
-            await fsextra.rename(options.DIST_FOLDER, bkFolderName);
-        }
-    } else {
-        //clear dist directory
-        await fsextra.emptyDir(options.DIST_FOLDER);
+    // remove old backup image folder, rename current dist folder to new backup so unchanged
+    // diagrams can be restored from it instead of being re-rendered
+    await fsextra.removeSync(bkFolderName);
+    if (await fsextra.existsSync(options.DIST_FOLDER)) {
+        await fsextra.rename(options.DIST_FOLDER, bkFolderName);
     }
     await makeDirectory(path.join(options.DIST_FOLDER));
 
@@ -845,18 +784,16 @@ export const build = async (options, conf) => {
     console.log(chalk.green(`\nbuilding documentation in ./${options.DIST_FOLDER}`));
     let tree = await generateTree(options.ROOT_FOLDER, options);
     console.log(chalk.blue(`parsed ${tree.length} folders`));
-    if (options.GENERATE_LOCAL_IMAGES) {
-        console.log(chalk.blue('generating images'));
-        await generateImages(
-            tree,
-            options,
-            (count, total) => {
-                process.stdout.write(`processed ${count}/${total} images\r`);
-            },
-            conf
-        );
-        console.log('');
-    }
+    console.log(chalk.blue('generating images'));
+    await generateImages(
+        tree,
+        options,
+        (count, total) => {
+            process.stdout.write(`processed ${count}/${total} images\r`);
+        },
+        conf
+    );
+    console.log('');
     if (options.GENERATE_MD) {
         console.log(chalk.blue('generating markdown files'));
         await generateMD(tree, options, (count, total) => {

@@ -52,7 +52,6 @@ const getOptions = (conf) => {
         GENERATE_WEBSITE: conf.get('generateWEB'),
         GENERATE_COMPLETE_MD_FILE: conf.get('generateCompleteMD'),
         GENERATE_COMPLETE_PDF_FILE: conf.get('generateCompletePDF'),
-        GENERATE_LOCAL_IMAGES: conf.get('generateLocalImages'),
         EMBED_DIAGRAM: conf.get('embedDiagram'),
         ROOT_FOLDER: conf.get('rootFolder'),
         DIST_FOLDER: conf.get('distFolder'),
@@ -70,7 +69,6 @@ const getOptions = (conf) => {
         CHARSET: conf.get('charset'),
         WEB_PORT: conf.get('webPort'),
         HAS_RUN: conf.get('hasRun'),
-        PLANTUML_SERVER_URL: conf.get('plantumlServerUrl'),
         DIAGRAM_FORMAT: conf.get('diagramFormat'),
         MD_FILE_NAME: 'README',
         WEB_FILE_NAME: 'HOME',
@@ -174,17 +172,9 @@ export default async () => {
                 console.log(chalk.gray(`\n${name} changed. Rebuilding...`));
                 if (isBuilding) {
                     attemptedWatchBuild = true;
-                    if (
-                        options.GENERATE_PDF ||
-                        options.GENERATE_COMPLETE_PDF_FILE ||
-                        options.GENERATE_LOCAL_IMAGES
-                    )
+                    if (options.GENERATE_PDF || options.GENERATE_COMPLETE_PDF_FILE)
                         console.log(
-                            chalk.bold(
-                                chalk.yellow(
-                                    'Build already in progress, consider disabling pdf or local image generation '
-                                )
-                            )
+                            chalk.bold(chalk.yellow('Build already in progress, consider disabling pdf generation'))
                         );
 
                     return;

@@ -255,7 +255,7 @@ export default async (currentConfiguration, conf, flags) => {
                     };
                 })
                 .concat({
-                    name: 'latest (compatible with plantuml online server)',
+                    name: 'latest',
                     value: 'latest'
                 })
         });
@@ -286,21 +286,8 @@ export default async (currentConfiguration, conf, flags) => {
     ver = plantumlVersions.find((v) => v.version === plantumlVersion);
     if (plantumlVersion === 'latest') ver = plantumlVersions.find((v) => v.isLatest);
     if (!ver) throw new Error(`PlantUML version ${plantumlVersion} not supported`);
-    if (!ver.isLatest) {
-        console.log(
-            chalk.bold(
-                chalk.yellow(
-                    `Generating diagram images using the online plantuml server will break on version ${ver.version}.`
-                )
-            )
-        );
-        console.log(
-            chalk.bold(chalk.yellow(`The build will generate diagram images using the included ${ver.jar}.`))
-        );
-    }
 
     if (
-        currentConfiguration.GENERATE_LOCAL_IMAGES === undefined ||
         currentConfiguration.EMBED_DIAGRAM === undefined ||
         currentConfiguration.INCLUDE_BREADCRUMBS === undefined ||
         currentConfiguration.INCLUDE_LINK_TO_DIAGRAM === undefined ||
@@ -312,11 +299,6 @@ export default async (currentConfiguration, conf, flags) => {
                 ? 'includeBreadcrumbs'
                 : currentConfiguration.INCLUDE_BREADCRUMBS
                 ? 'includeBreadcrumbs'
-                : null,
-            currentConfiguration.GENERATE_LOCAL_IMAGES === undefined
-                ? null
-                : currentConfiguration.GENERATE_LOCAL_IMAGES
-                ? 'generateLocalImages'
                 : null,
             currentConfiguration.INCLUDE_LINK_TO_DIAGRAM === undefined
                 ? null
@@ -361,11 +343,6 @@ export default async (currentConfiguration, conf, flags) => {
                 value: 'excludeOtherFiles'
             }
         ];
-        if (ver.isLatest)
-            choices.push({
-                name: 'Generate diagram images locally',
-                value: 'generateLocalImages'
-            });
 
         responses = await inquirer.prompt({
             type: 'checkbox',
@@ -379,23 +356,6 @@ export default async (currentConfiguration, conf, flags) => {
         conf.set('diagramsOnTop', !!responses.generate.find((x) => x === 'diagramsOnTop'));
         conf.set('embedDiagram', !!responses.generate.find((x) => x === 'embedDiagram'));
         conf.set('excludeOtherFiles', !!responses.generate.find((x) => x === 'excludeOtherFiles'));
-
-        if (ver.isLatest) {
-            conf.set('generateLocalImages', !!responses.generate.find((x) => x === 'generateLocalImages'));
-        } else {
-            conf.set('generateLocalImages', true);
-        }
-    }
-
-    if (!currentConfiguration.PLANTUML_SERVER_URL || flags.config) {
-        responses = await inquirer.prompt({
-            type: 'input',
-            name: 'plantumlServerUrl',
-            message: 'PlantUML Server URL',
-            default: currentConfiguration.PLANTUML_SERVER_URL || 'https://www.plantuml.com/plantuml',
-            validate: validate(joi.string().trim().optional())
-        });
-        conf.set('plantumlServerUrl', responses.plantumlServerUrl);
     }
 
     if (!currentConfiguration.DIAGRAM_FORMAT || flags.config) {
