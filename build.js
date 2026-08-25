@@ -163,6 +163,30 @@ const generateTree = async (dir, options) => {
     return tree;
 };
 
+//a folder with no .md/.puml of its own (e.g. a copied-in JS `lib`) still needs its files copied
+//(generateTree already did that, unconditionally), but it has nothing to put a TOC/sidebar/search
+//entry, or a generated README, in front of. Drop it from the doc tree unless some descendant
+//folder does have content, in which case it stays as a navigation waypoint down to that content.
+const pruneContentlessFolders = (tree, options) => {
+    const dirsWithContent = new Set();
+    for (const item of tree) {
+        if (item.mdFiles.length === 0 && item.pumlFiles.length === 0) continue;
+        let dir = item.dir;
+        while (dir && !dirsWithContent.has(dir)) {
+            dirsWithContent.add(dir);
+            dir = tree.find((x) => x.dir === dir)?.parent;
+        }
+    }
+    //always keep the root, even for a project with no content anywhere yet
+    dirsWithContent.add(options.ROOT_FOLDER);
+
+    const docTree = tree.filter((item) => dirsWithContent.has(item.dir));
+    for (const item of docTree) {
+        item.descendants = item.descendants.filter((file) => dirsWithContent.has(path.join(item.dir, file)));
+    }
+    return docTree;
+};
+
 //renders one batch of diagrams through a single java process. Every diagram in the batch must
 //share an include path and an output format, because both are fixed for the life of the process.
 //Each job's content is exactly one @start/@end block (split out in generateTree), so plantuml's
@@ -794,28 +818,39 @@ export const build = async (options, conf) => {
         conf
     );
     console.log('');
+
+    //folders with no md/puml of their own (and none in any descendant) are excluded below from
+    //the TOC, sidebar and generated pages; their other files were still copied by generateTree
+    const docTree = pruneContentlessFolders(tree, options);
+    if (docTree.length !== tree.length)
+        console.log(
+            chalk.blue(
+                `excluding ${tree.length - docTree.length} folder(s) with no markdown/puml files from the docs`
+            )
+        );
+
     if (options.GENERATE_MD) {
         console.log(chalk.blue('generating markdown files'));
-        await generateMD(tree, options, (count, total) => {
+        await generateMD(docTree, options, (count, total) => {
             process.stdout.write(`processed ${count}/${total} files\r`);
         });
         console.log('');
     }
     if (options.GENERATE_WEBSITE) {
         console.log(chalk.blue('generating docsify site'));
-        await generateWebMD(tree, options);
+        await generateWebMD(docTree, options);
     }
     if (options.GENERATE_COMPLETE_MD_FILE) {
         console.log(chalk.blue('generating complete markdown file'));
-        await generateCompleteMD(tree, options);
+        await generateCompleteMD(docTree, options);
     }
     if (options.GENERATE_COMPLETE_PDF_FILE) {
         console.log(chalk.blue('generating complete pdf file'));
-        await generateCompletePDF(tree, options);
+        await generateCompletePDF(docTree, options);
     }
     if (options.GENERATE_PDF) {
         console.log(chalk.blue('generating pdf files'));
-        await generatePDF(tree, options, (count, total) => {
+        await generatePDF(docTree, options, (count, total) => {
             process.stdout.write(`processed ${count}/${total} files\r`);
         });
         console.log('');
